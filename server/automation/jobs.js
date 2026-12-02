@@ -17,6 +17,7 @@ const { runCrmIdAuditJob }                 = require('./crmIdAudit');
 const { runCrmIdAuditBulkJob }             = require('./crmIdAuditBulk');
 const { runAuditHistoryJob }               = require('./auditHistoryJob');
 const { runAcuityHistoryJob }              = require('./acuityHistoryJob');
+const { runEvalHistoryJob }                = require('./evalHistoryJob');
 const { runMedCartReportJob }              = require('./medCartReportJob');
 const { runAbstCrosswalkJob }              = require('./abstCrosswalkJob');
 const { runMovedOutBillingJob }            = require('./movedOutBillingJob');
@@ -122,6 +123,9 @@ async function runTemplateJob(jobId, template, payload) {
 
       case 'resident-acuity-history':
         return await runAcuityHistoryJob(jobId, payload);
+
+      case 'resident-evaluation-history':
+        return await runEvalHistoryJob(jobId, payload);
 
       case 'med-cart-report':
         return await runMedCartReportJob(jobId, payload);

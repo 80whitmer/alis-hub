@@ -667,6 +667,58 @@
       }
     },
     {
+      "id": "resident-evaluation-history",
+      "name": "Resident Evaluation History",
+      "description": "One-time pull of every resident evaluation (completed or draft) from a start date through today — not just each resident's most recent one. One row per evaluation with resident, community, product type, evaluation date, reason and care points, plus a points-change-vs-prior column, exported to a single Excel file. Whole account by default, or limit to specific communities. Draft evaluations have no care points (ALIS only scores completed evaluations).",
+      "category": "reporting",
+      "icon": "📈",
+      "timeout": 600000,
+      "scriptPath": "./evalHistoryJob.js",
+      "inputSchema": {
+        "type": "object",
+        "title": "Resident Evaluation History",
+        "properties": {
+          "companyName": {
+            "type": "string",
+            "title": "Company / Account Name",
+            "examples": ["Leisure Care LLC"]
+          },
+          "companyHost": {
+            "type": "string",
+            "title": "ALIS Company Host (subdomain)",
+            "description": "The subdomain root of this company's ALIS URL (e.g. \"leisurecare\" for leisurecare.alisonline.com).",
+            "examples": ["leisurecare"]
+          },
+          "startDate": {
+            "type": "string",
+            "title": "Start Date (YYYY-MM-DD)",
+            "description": "Include evaluations dated on or after this day.",
+            "default": "2026-01-01",
+            "examples": ["2026-01-01"]
+          },
+          "endDate": {
+            "type": "string",
+            "title": "End Date (optional, YYYY-MM-DD)",
+            "description": "Leave blank to run through today.",
+            "examples": ["2026-12-31"]
+          },
+          "communities": {
+            "type": "array",
+            "title": "Communities (optional)",
+            "description": "Leave empty to include every community on the host (excluding Training and canceled/suspended). Give the ALIS Community ID, or just the community name (exact or a unique partial match). A community that can't be matched stops the run rather than being silently skipped.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string", "title": "Community Name", "examples": ["Empress Senior Living"] },
+                "communityId": { "type": "string", "title": "ALIS Community ID", "examples": ["472"] }
+              }
+            }
+          }
+        },
+        "required": ["companyName", "companyHost", "startDate"]
+      }
+    },
+    {
       "id": "care-item-assistance-level",
       "name": "Bulk Update Care Item Settings",
       "description": "Sets a field on named Care Items (Settings/Care/{communityId} → Care tab, e.g. \"Ambulation - Two Staff Assistance\") across one or more communities — built for setting Assistance Level to \"Total 2x Staff\" on every item that calls out 2+ staff, but works for any Care Item on this page's edit pane that exposes an Assistance Level field. Skips items already set to the target value; flags items not found or without an Assistance Level field rather than failing the whole run. Test against a single item on one community first.",

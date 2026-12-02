@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { formatLocalTime } from '../utils/timezone';
 import BackToTopButton from '../components/BackToTopButton';
 import AcuityHistoryDownloads from '../components/AcuityHistoryDownloads';
+import EvalHistoryDownloads from '../components/EvalHistoryDownloads';
 import AbstCrosswalkDrawerDetail from '../components/AbstCrosswalkDrawerDetail';
 import AlertSubscriptionsResults from '../components/AlertSubscriptionsResults';
 import { groupForType } from '../utils/jobGroups';
@@ -177,6 +178,10 @@ function JobDrawer({ jobId, onClose }) {
             <AuditHistoryDetail job={job} pct={pct} />
           ) : job?.type === 'resident-acuity-history' ? (
             <AcuityHistoryDetail job={job} pct={pct} />
+          ) : job?.type === 'resident-evaluation-history' ? (
+            job.status === 'done'
+              ? <EvalHistoryDownloads jobId={job.id} />
+              : <p className="text-sm text-neutral-400">The report will be available to download once the job completes.</p>
           ) : job?.type === 'crm-id-audit-bulk' ? (
             <CrmIdAuditBulkDetail job={job} pct={pct} />
           ) : job?.type === 'care-item-reporting-label' || job?.type === 'care-item-assistance-level' ? (

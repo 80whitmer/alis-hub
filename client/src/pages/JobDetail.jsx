@@ -4,6 +4,7 @@ import { formatLocalTime, formatLocalDate, formatLocalTimeOnly, getUserTimezone 
 import { generateGLSyncCSV, downloadCSV, generateFilename } from '../utils/csvExport';
 import BackToTopButton from '../components/BackToTopButton';
 import AcuityHistoryDownloads from '../components/AcuityHistoryDownloads';
+import EvalHistoryDownloads from '../components/EvalHistoryDownloads';
 import MedCartReportSummary from '../components/MedCartReportSummary';
 import AbstCrosswalkReport from '../components/AbstCrosswalkReport';
 import AlertSubscriptionsResults from '../components/AlertSubscriptionsResults';
@@ -484,6 +485,13 @@ export default function JobDetail() {
         <div className="card mt-6">
           <h3 className="font-semibold text-primary-900 mb-4">Acuity Reports</h3>
           <AcuityHistoryDownloads jobId={job.id} />
+        </div>
+      )}
+
+      {job.type === 'resident-evaluation-history' && job.status === 'done' && (
+        <div className="card mt-6">
+          <h3 className="font-semibold text-primary-900 mb-4">Evaluation History Report</h3>
+          <EvalHistoryDownloads jobId={job.id} />
         </div>
       )}
 
