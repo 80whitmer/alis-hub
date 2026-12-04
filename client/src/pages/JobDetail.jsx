@@ -6,6 +6,7 @@ import BackToTopButton from '../components/BackToTopButton';
 import AcuityHistoryDownloads from '../components/AcuityHistoryDownloads';
 import EvalHistoryDownloads from '../components/EvalHistoryDownloads';
 import ActivityCheckReport from '../components/ActivityCheckReport';
+import RetCarePointsReport from '../components/RetCarePointsReport';
 import MedCartReportSummary from '../components/MedCartReportSummary';
 import AbstCrosswalkReport from '../components/AbstCrosswalkReport';
 import AlertSubscriptionsResults from '../components/AlertSubscriptionsResults';
@@ -500,6 +501,13 @@ export default function JobDetail() {
         <div className="card mt-6">
           <h3 className="font-semibold text-primary-900 mb-4">Evaluation History Report</h3>
           <EvalHistoryDownloads jobId={job.id} />
+        </div>
+      )}
+
+      {job.type === 'ret-care-points' && (
+        <div className="card mt-6">
+          <h3 className="font-semibold text-primary-900 mb-4">Care Points Update Report</h3>
+          <RetCarePointsReport job={job} />
         </div>
       )}
 

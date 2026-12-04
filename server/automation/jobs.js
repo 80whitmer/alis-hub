@@ -24,7 +24,9 @@ const { runAbstCrosswalkJob }              = require('./abstCrosswalkJob');
 const { runMovedOutBillingJob }            = require('./movedOutBillingJob');
 const { runResidentPhotosJob }             = require('./residentPhotosJob');
 const { runIlIncidentTypesJob }            = require('./ilIncidentTypesJob');
+const { runRetCarePointsJob }              = require('./retCarePointsJob');
 const { runAlertSubscriptionsJob }         = require('./alertSubscriptionsJob');
+const { runAccountGlSyncJob }              = require('./accountGlSyncJob');
 
 /**
  * Run the create-communities job.
@@ -155,8 +157,14 @@ async function runTemplateJob(jobId, template, payload) {
       case 'il-incident-types':
         return await runIlIncidentTypesJob(jobId, payload);
 
+      case 'ret-care-points':
+        return await runRetCarePointsJob(jobId, payload);
+
       case 'alert-subscriptions':
         return await runAlertSubscriptionsJob(jobId, payload);
+
+      case 'account-gl-sync':
+        return await runAccountGlSyncJob(jobId, payload);
 
       default: {
         const error = `No handler for template: ${template.id}`;
@@ -204,7 +212,7 @@ async function runSyncGLAccountsJob(jobId, { communityName, billingSettingsUrl, 
   let failureCount = 0;
 
   for (const item of items) {
-    const { name, gl_old, gl_new, disc1_old, disc1_new, disc2_old, disc2_new } = item;
+    const { name, gl_old, gl_new, disc1_old, disc1_new, disc2_old, disc2_new, gl_old_exact } = item;
 
     // Skip items without new GL value
     if (!gl_new || gl_new === '?') {
@@ -228,6 +236,7 @@ async function runSyncGLAccountsJob(jobId, { communityName, billingSettingsUrl, 
           disc1_new: disc1_new || null,
           disc2_old,
           disc2_new: disc2_new || null,
+          exactOld: !!gl_old_exact,
         },
         syncDate, // Pass the sync date from the job
         jobId     // Pass jobId for logging GL sync details

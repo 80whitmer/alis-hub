@@ -135,6 +135,9 @@ router.post('/create', (req, res) => {
       // list (strings), not a unit of work, so don't let the generic branch count it.
       itemCount = (payload.incidentTypes || []).length;
       itemsToTrack = (payload.incidentTypes || []).filter((t) => t?.name);
+    } else if (templateId === 'account-gl-sync') {
+      // Unit of work is community x bucket; the job calls syncJobItems itself.
+      itemCount = 0;
     } else if (templateId === 'alert-subscriptions') {
       // Unit of work is person × community; the job validates the payload and
       // calls syncJobItems itself, so don't pre-count anything here.

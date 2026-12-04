@@ -203,6 +203,10 @@
                   "title": "New GL Account",
                   "examples": ["400-10"]
                 },
+                "gl_old_exact": {
+                  "type": "boolean",
+                  "title": "Old GL is a named account (exact match, no Unspecified fallback)"
+                },
                 "disc1_old": {
                   "type": "string",
                   "title": "Current Discount GL Account 1 (Optional)",
@@ -229,6 +233,57 @@
           }
         },
         "required": ["communityName", "billingSettingsUrl", "syncDate", "items"]
+      }
+    },
+    {
+      "id": "account-gl-sync",
+      "name": "Sync Account GL Buckets",
+      "description": "Historically syncs account-level GL buckets (Primary Deposit, Undeposited Funds, AR, Refund, ...) per community and payer via Billing Settings > Accounts > Sync Historical GL Records. Dry run is ON by default (fills the form and screenshots, never clicks Migrate). The ALIS account setting must already equal the new code, only listed old codes are migrated, and any other code in the history is reported but left alone. Migrations are final - validate one community first.",
+      "category": "billing",
+      "icon": "💰",
+      "timeout": 3600000,
+      "scriptPath": "./accountGlSyncJob.js",
+      "inputSchema": {
+        "type": "object",
+        "title": "Sync Account GL Buckets",
+        "properties": {
+          "companyHost": { "type": "string", "title": "ALIS Company Host", "examples": ["viva"] },
+          "syncDate": { "type": "string", "title": "Sync Date (As Of)", "pattern": "^\\d{2}/\\d{2}/\\d{4}$", "examples": ["11/01/2026"] },
+          "dryRun": { "type": "boolean", "title": "Dry run (do not click Migrate)", "default": true },
+          "defaultOldCodes": {
+            "type": "object",
+            "title": "Old codes allowed to be migrated, per bucket",
+            "examples": [{ "Primary Deposit": ["109500"], "Undeposited Funds": ["121003", "109500"] }]
+          },
+          "communities": {
+            "type": "array",
+            "title": "Communities",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string", "title": "Community Name" },
+                "communityId": { "type": "string", "title": "Community ID (optional, looked up by name if blank)" },
+                "payer": { "type": "string", "title": "Payer tab (default Private)" },
+                "buckets": {
+                  "type": "array",
+                  "title": "Buckets",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "bucket": { "type": "string", "title": "Bucket", "examples": ["Primary Deposit"] },
+                      "gl_new": { "type": "string", "title": "New GL (must equal ALIS setting)" },
+                      "oldCodes": { "type": "array", "title": "Old codes (overrides default)", "items": { "type": "string" } }
+                    },
+                    "required": ["bucket", "gl_new"]
+                  }
+                }
+              },
+              "required": ["name", "buckets"]
+            }
+          }
+        },
+        "required": ["companyHost", "syncDate", "communities"]
       }
     },
     {
@@ -962,6 +1017,81 @@
           "companyHost",
           "communities",
           "incidentTypes"
+        ]
+      }
+    },
+    {
+      "id": "ret-care-points",
+      "name": "Update RET Care Points",
+      "description": "Edits the Care Pts on answer choices in a Resident Evaluation Tool, driven by a template of items and target points (default: server/automation/data/ret-care-points/ret-care-points-payload.json). Matches each answer to a template row by item name (or by current value in 'value' mode), sets the target, saves the question and re-reads it to verify. Skips answers with no/0 points, keeps the current value where the template has no target, and reports anything ambiguous or unmatched. ALIS only allows edits on a draft: if the tool is published, turn on Create draft to have the job click Edit and make one (it stops if a draft already exists). NEVER publishes. ALWAYS start with Dry run ON: it reads every domain and writes a report of what it would change.",
+      "category": "settings",
+      "icon": "🧮",
+      "timeout": 7200000,
+      "inputSchema": {
+        "type": "object",
+        "title": "Update RET Care Points",
+        "properties": {
+          "companyName": {
+            "type": "string",
+            "title": "Company / Account Name",
+            "examples": [
+              "Leisure Care LLC"
+            ]
+          },
+          "companyHost": {
+            "type": "string",
+            "title": "ALIS Company Host (subdomain)",
+            "examples": [
+              "leisurecare"
+            ]
+          },
+          "toolName": {
+            "type": "string",
+            "title": "Evaluation tool name (exact)",
+            "description": "Exact name as shown on Settings/Evaluations. Edits need a draft: a published tool is refused unless 'create draft' is on. Leave blank to use the name in the template file.",
+            "examples": [
+              "Leisure Care Assessment - 12.02.2026 - Updated Points (2)"
+            ]
+          },
+          "dryRun": {
+            "type": "boolean",
+            "title": "Dry run (read only, do not save)",
+            "default": true
+          },
+          "createDraft": {
+            "type": "boolean",
+            "title": "If the tool is published, click Edit to create a draft first",
+            "description": "Off by default. When the named tool is already published, the job clicks Edit on its row in Settings/Evaluations (ALIS creates a new draft version) and works on that draft. It stops, without forcing anything, if the tool already has a draft open. It never publishes.",
+            "default": false
+          },
+          "reportUnmatched": {
+            "type": "boolean",
+            "title": "List answers with no matching template row",
+            "description": "Turn off for a targeted run that applies only a few rows, to keep the report short.",
+            "default": true
+          },
+          "matchMode": {
+            "type": "string",
+            "title": "Match answers by",
+            "description": "name (default): find each answer's care item in the template by its Need/answer name and plug in the target value; the template's old value is only a tie-breaker. value: legacy mode — match by current points value.",
+            "enum": ["name", "value"],
+            "default": "name"
+          },
+          "templateFile": {
+            "type": "string",
+            "title": "Template file (in data/ret-care-points/)",
+            "default": "ret-care-points-payload.json"
+          },
+          "domains": {
+            "type": "array",
+            "title": "Only these domains (optional)",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "companyHost"
         ]
       }
     },

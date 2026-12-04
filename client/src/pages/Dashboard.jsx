@@ -5,6 +5,7 @@ import BackToTopButton from '../components/BackToTopButton';
 import AcuityHistoryDownloads from '../components/AcuityHistoryDownloads';
 import EvalHistoryDownloads from '../components/EvalHistoryDownloads';
 import ActivityCheckReport from '../components/ActivityCheckReport';
+import RetCarePointsReport from '../components/RetCarePointsReport';
 import AbstCrosswalkDrawerDetail from '../components/AbstCrosswalkDrawerDetail';
 import AlertSubscriptionsResults from '../components/AlertSubscriptionsResults';
 import { groupForType } from '../utils/jobGroups';
@@ -193,6 +194,8 @@ function JobDrawer({ jobId, onClose }) {
             <CareItemUpdateDetail job={job} pct={pct} />
           ) : job?.type === 'abst-crosswalk' ? (
             <AbstCrosswalkDrawerDetail job={job} />
+          ) : job?.type === 'ret-care-points' ? (
+            <RetCarePointsReport job={job} />
           ) : job?.type === 'alert-subscriptions' ? (
             <AlertSubscriptionsResults job={job} />
           ) : (

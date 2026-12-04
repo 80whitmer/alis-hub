@@ -59,6 +59,51 @@ async function findBillingItem(page, itemName) {
  * @param {string} syncDate - Date to use for the sync (YYYY-MM-DD format)
  * @param {string} jobId - Job ID for logging GL sync details (optional)
  */
+/**
+ * Select the "Existing Value" option in a Sync Historical GL Records dropdown.
+ * Rules: exact match on value/label first. If the wanted value is a word (no digits,
+ * e.g. "Revenue", "Accounts Receivable") or an account number that isn't in the list,
+ * fall back to the "Unspecified" option. Throws (fast) listing the real options if
+ * neither is available. Returns the label that was selected.
+ */
+async function selectExistingGL(dropdown, wanted, label = 'GL', exact = false) {
+  const opts = await dropdown.evaluate(sel =>
+    Array.from(sel.options).map(o => ({ value: o.value, text: (o.textContent || '').trim() }))
+  );
+  const norm = s => String(s || '').trim().toLowerCase();
+  const find = w => opts.find(o => norm(o.value) === norm(w) || norm(o.text) === norm(w));
+
+  const want = String(wanted || '').trim();
+
+  // exact mode (item.gl_old_exact): the old value is a named GL account (e.g. "Care/Gross Market Rent").
+  // Select it only if it is literally in the dropdown; never fall back to "Unspecified".
+  if (exact) {
+    const hit = find(want);
+    if (!hit) {
+      throw new Error(`${label}: exact old value "${want}" not in dropdown (nothing to migrate?). Available: ${opts.map(o => `"${o.text}"`).join(', ') || '(none)'}`);
+    }
+    await dropdown.selectOption({ value: hit.value }, { timeout: 5000 });
+    return hit.text || hit.value;
+  }
+  const isWord = want === '' || !/\d/.test(want);
+
+  let match = !isWord ? find(want) : null;
+  if (!match) {
+    match = find('Unspecified');
+    if (match) {
+      console.log(`[GL Sync]   ℹ ${label}: "${want || '(blank)'}" ${isWord ? 'is a word' : 'not in dropdown'} - falling back to "Unspecified"`);
+    }
+  }
+  if (!match) {
+    throw new Error(
+      `${label}: no matching existing-value option for "${want}" and no "Unspecified" option. ` +
+      `Available: ${opts.map(o => `"${o.text}"`).join(', ') || '(none)'}`
+    );
+  }
+  await dropdown.selectOption({ value: match.value }, { timeout: 5000 });
+  return match.text || match.value;
+}
+
 async function updateGLAccount(page, itemName, glOld, glNew, discounts = {}, syncDate = null, jobId = null) {
   try {
     // Find the item row
@@ -259,8 +304,8 @@ async function updateGLAccount(page, itemName, glOld, glNew, discounts = {}, syn
         console.log(`[GL Sync]   DEBUG - Dropdown disabled attr: ${dropdownDisabled}, isEnabled: ${isDropdownEnabled}`);
 
         if (isDropdownEnabled) {
-          await existingDropdown.selectOption(glOld);
-          console.log(`[GL Sync]   ✓ Selected existing GL value: ${glOld}`);
+          const picked = await selectExistingGL(existingDropdown, glOld, 'GL Account', !!discounts.exactOld);
+          console.log(`[GL Sync]   ✓ Selected existing GL value: ${picked}`);
         } else {
           console.log(`[GL Sync]   ⚠ Existing value dropdown not enabled`);
         }
@@ -345,8 +390,8 @@ async function updateGLAccount(page, itemName, glOld, glNew, discounts = {}, syn
         const isDisc1DropdownEnabled = await disc1ExistingDropdown.isEnabled().catch(() => false);
 
         if (isDisc1DropdownEnabled) {
-          await disc1ExistingDropdown.selectOption(discounts.disc1_old);
-          console.log(`[GL Sync]   ✓ Selected discount existing value: ${discounts.disc1_old}`);
+          const picked = await selectExistingGL(disc1ExistingDropdown, discounts.disc1_old, 'Discount GL 1');
+          console.log(`[GL Sync]   ✓ Selected discount existing value: ${picked}`);
         } else {
           console.log(`[GL Sync]   ⚠ Discount existing dropdown not enabled`);
         }

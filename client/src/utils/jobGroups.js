@@ -22,12 +22,12 @@ export const JOB_GROUPS = [
   },
   {
     key: 'residents', title: 'Residents & care', hint: 'Bulk resident and care-item changes',
-    ids: ['resident-move-out', 'care-item-assistance-level', 'care-item-reporting-label', 'resident-photos', 'resident-acuity-history', 'resident-evaluation-history'],
+    ids: ['resident-move-out', 'care-item-assistance-level', 'care-item-reporting-label', 'resident-photos', 'resident-acuity-history', 'resident-evaluation-history', 'ret-care-points'],
     c: { dot: 'bg-teal-500', heading: 'text-teal-700', tile: 'bg-teal-50/60 border-teal-200 hover:border-teal-400', stripe: 'border-l-teal-500', tint: 'bg-teal-50/70', chip: 'bg-teal-100 text-teal-700' },
   },
   {
     key: 'billing', title: 'Billing & finance', hint: 'GL accounts, open billing, revenue',
-    ids: ['sync-gl-accounts', 'moved-out-billing', 'community-revenue-snapshot'],
+    ids: ['sync-gl-accounts', 'account-gl-sync', 'moved-out-billing', 'community-revenue-snapshot'],
     c: { dot: 'bg-emerald-500', heading: 'text-emerald-700', tile: 'bg-emerald-50/60 border-emerald-200 hover:border-emerald-400', stripe: 'border-l-emerald-500', tint: 'bg-emerald-50/70', chip: 'bg-emerald-100 text-emerald-700' },
   },
   {
