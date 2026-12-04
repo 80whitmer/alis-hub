@@ -325,11 +325,12 @@ export default function NewJob() {
   const isAuditHistory = selectedTemplate === 'audit-history';
   const isAcuityHistory = selectedTemplate === 'resident-acuity-history';
   const isEvalHistory = selectedTemplate === 'resident-evaluation-history';
+  const isActivityCheck = selectedTemplate === 'activity-check';
   // All the report templates share the same "look up the account,
   // auto-fill its known ALIS host" flow — only the QBR-specific
   // Health/Release Import JSON blocks further down stay gated to
   // isKpiExport alone.
-  const usesCompanyLookup = isKpiExport || isWellnessScorecard || isAuditHistory || isAcuityHistory || isEvalHistory;
+  const usesCompanyLookup = isKpiExport || isWellnessScorecard || isAuditHistory || isAcuityHistory || isEvalHistory || isActivityCheck;
 
   function handleCompanySelect({ name, hubspotId }) {
     setFormData(prev => ({ ...prev, companyName: name, hubspotCompanyId: hubspotId }));

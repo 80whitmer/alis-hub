@@ -32,7 +32,7 @@ export const JOB_GROUPS = [
   },
   {
     key: 'reports', title: 'Reports & analytics', hint: 'Exports, scorecards and QBR material',
-    ids: ['kpi-export', 'wellness-scorecard', 'med-cart-report', 'abst-crosswalk', 'company-usage-audit'],
+    ids: ['kpi-export', 'wellness-scorecard', 'med-cart-report', 'activity-check', 'abst-crosswalk', 'company-usage-audit'],
     c: { dot: 'bg-sky-500', heading: 'text-sky-700', tile: 'bg-sky-50/60 border-sky-200 hover:border-sky-400', stripe: 'border-l-sky-500', tint: 'bg-sky-50/70', chip: 'bg-sky-100 text-sky-700' },
   },
   {

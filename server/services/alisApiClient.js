@@ -372,6 +372,16 @@ const getEvaluationConfigurations = (companyHost) =>
 const getEvaluationXmlDocuments = (companyHost, { status, sinceEvaluationDate } = {}) =>
   alisApiGet(companyHost, '/v1/export/residents/evaluations/xmlDocuments', { status, sinceEvaluationDate });
 
+// Integration endpoint (export creds authenticate fine, confirmed live Dec 2026).
+// One med-pass timeframe (AM | Noon | PM | HS) on one date — scheduleDate is the
+// community's LOCAL date, but utcPassDateTime is UTC and null until a staff
+// member actually documents the pass (status stays "new"). Rows with a pass time
+// have status passed | exception | prn and carry recordedByStaff. Far lighter
+// than the monthly orderAdministration export, which times out / 500s for a busy
+// community — ~1s per timeframe-day even at 300-500 rows.
+const getScheduledMedPassRecords = (companyHost, { communityId, scheduleDate, timeframeKey } = {}) =>
+  alisApiGet(companyHost, `/v1/integration/orders/${communityId}/scheduledMedPassRecords`, { scheduleDate, timeframeKey });
+
 module.exports = {
   alisApiGet,
   getOccupancy,
@@ -398,4 +408,5 @@ module.exports = {
   getIncidentFormData,
   getEvaluationConfigurations,
   getEvaluationXmlDocuments,
+  getScheduledMedPassRecords,
 };

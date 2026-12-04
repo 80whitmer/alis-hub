@@ -5,6 +5,7 @@ import { generateGLSyncCSV, downloadCSV, generateFilename } from '../utils/csvEx
 import BackToTopButton from '../components/BackToTopButton';
 import AcuityHistoryDownloads from '../components/AcuityHistoryDownloads';
 import EvalHistoryDownloads from '../components/EvalHistoryDownloads';
+import ActivityCheckReport from '../components/ActivityCheckReport';
 import MedCartReportSummary from '../components/MedCartReportSummary';
 import AbstCrosswalkReport from '../components/AbstCrosswalkReport';
 import AlertSubscriptionsResults from '../components/AlertSubscriptionsResults';
@@ -485,6 +486,13 @@ export default function JobDetail() {
         <div className="card mt-6">
           <h3 className="font-semibold text-primary-900 mb-4">Acuity Reports</h3>
           <AcuityHistoryDownloads jobId={job.id} />
+        </div>
+      )}
+
+      {job.type === 'activity-check' && job.status === 'done' && (
+        <div className="card mt-6">
+          <h3 className="font-semibold text-primary-900 mb-4">Activity Check</h3>
+          <ActivityCheckReport jobId={job.id} />
         </div>
       )}
 

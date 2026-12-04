@@ -719,6 +719,51 @@
       }
     },
     {
+      "id": "activity-check",
+      "name": "Confirm Activity Check",
+      "description": "Before cancelling a community's ALIS (e.g. the incoming operator is not continuing the system), check whether staff are still using it. Pulls staff last-login times and med-pass (eMAR) records for the chosen communities over the last N hours (default 72), plus care-task charting and resident notes as supporting signals, and returns a verdict per community: CLEAR TO CANCEL (no activity at all), REACH OUT FIRST (activity found - someone is still working in it), or REVIEW (no med passes but other activity, or data could not be read). Read-only - changes nothing in ALIS.",
+      "category": "reporting",
+      "icon": "🩺",
+      "timeout": 600000,
+      "scriptPath": "./activityCheckJob.js",
+      "inputSchema": {
+        "type": "object",
+        "title": "Confirm Activity Check",
+        "properties": {
+          "companyName": {
+            "type": "string",
+            "title": "Company / Account Name",
+            "examples": ["Leisure Care LLC"]
+          },
+          "companyHost": {
+            "type": "string",
+            "title": "ALIS Company Host (subdomain)",
+            "description": "The subdomain root of this company's ALIS URL (e.g. \"leisurecare\" for leisurecare.alisonline.com).",
+            "examples": ["leisurecare"]
+          },
+          "communities": {
+            "type": "array",
+            "title": "Communities to check",
+            "description": "Give the ALIS Community ID, or just the community name (exact or a unique partial match). A community that can't be matched stops the run rather than being silently skipped.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string", "title": "Community Name", "examples": ["Eugene"] },
+                "communityId": { "type": "string", "title": "ALIS Community ID", "examples": ["427"] }
+              }
+            }
+          },
+          "windowHours": {
+            "type": "number",
+            "title": "Look-back window (hours)",
+            "description": "How far back to look for activity. Default 72.",
+            "default": 72
+          }
+        },
+        "required": ["companyName", "companyHost", "communities"]
+      }
+    },
+    {
       "id": "care-item-assistance-level",
       "name": "Bulk Update Care Item Settings",
       "description": "Sets a field on named Care Items (Settings/Care/{communityId} → Care tab, e.g. \"Ambulation - Two Staff Assistance\") across one or more communities — built for setting Assistance Level to \"Total 2x Staff\" on every item that calls out 2+ staff, but works for any Care Item on this page's edit pane that exposes an Assistance Level field. Skips items already set to the target value; flags items not found or without an Assistance Level field rather than failing the whole run. Test against a single item on one community first.",

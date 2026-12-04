@@ -4,6 +4,7 @@ import { formatLocalTime } from '../utils/timezone';
 import BackToTopButton from '../components/BackToTopButton';
 import AcuityHistoryDownloads from '../components/AcuityHistoryDownloads';
 import EvalHistoryDownloads from '../components/EvalHistoryDownloads';
+import ActivityCheckReport from '../components/ActivityCheckReport';
 import AbstCrosswalkDrawerDetail from '../components/AbstCrosswalkDrawerDetail';
 import AlertSubscriptionsResults from '../components/AlertSubscriptionsResults';
 import { groupForType } from '../utils/jobGroups';
@@ -178,6 +179,10 @@ function JobDrawer({ jobId, onClose }) {
             <AuditHistoryDetail job={job} pct={pct} />
           ) : job?.type === 'resident-acuity-history' ? (
             <AcuityHistoryDetail job={job} pct={pct} />
+          ) : job?.type === 'activity-check' ? (
+            job.status === 'done'
+              ? <ActivityCheckReport jobId={job.id} />
+              : <p className="text-sm text-neutral-400">The verdicts will appear here once the check completes.</p>
           ) : job?.type === 'resident-evaluation-history' ? (
             job.status === 'done'
               ? <EvalHistoryDownloads jobId={job.id} />
