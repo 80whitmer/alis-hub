@@ -1,0 +1,249 @@
+const https = require('https');
+const { getOwnerId, getAccountManagerName } = require('./hubspotAccounts');
+
+/**
+ * HubSpot Tasks for the Tasks tab — "my" tasks = open tasks associated with
+ * any company where I'm the account_manager (Home Offices AND their
+ * communities — account_manager is stamped on both), plus open tasks I own
+ * that have no company at all. Aaron's rule (Dec 2026): tasks are tactical
+ * next steps; tickets still carry project work.
+ *
+ * Same Bearer-over-raw-https + 429-retry pattern as hubspotAccounts.js,
+ * re-implemented here for the same reason that file gives (the codebase
+ * duplicates this small helper rather than sharing it).
+ */
+function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+
+function requestOnce(method, path, body) {
+  const token = process.env.HUBSPOT_PRIVATE_APP_TOKEN;
+  if (!token) return Promise.reject(new Error('HUBSPOT_PRIVATE_APP_TOKEN is not set in server/.env'));
+  const bodyStr = body ? JSON.stringify(body) : undefined;
+  return new Promise((resolve, reject) => {
+    const req = https.request({
+      hostname: 'api.hubapi.com', path, method, timeout: 30000,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+        ...(bodyStr ? { 'Content-Length': Buffer.byteLength(bodyStr) } : {}),
+      },
+    }, (res) => {
+      let raw = '';
+      res.on('data', (c) => { raw += c; });
+      res.on('end', () => {
+        try { resolve({ status: res.statusCode, headers: res.headers, body: raw ? JSON.parse(raw) : {} }); }
+        catch { reject(new Error('Non-JSON response from HubSpot')); }
+      });
+    });
+    req.on('timeout', () => req.destroy(new Error(`HubSpot ${path} timed out after 30s`)));
+    req.on('error', reject);
+    if (bodyStr) req.write(bodyStr);
+    req.end();
+  });
+}
+
+async function hs(method, path, body, attempt = 1) {
+  const res = await requestOnce(method, path, body);
+  if (res.status === 429 && attempt < 5) {
+    const ra = Number(res.headers?.['retry-after']);
+    await sleep(Number.isFinite(ra) && ra > 0 ? ra * 1000 : 1000 * 2 ** (attempt - 1));
+    return hs(method, path, body, attempt + 1);
+  }
+  return res;
+}
+
+function fail(what, res) {
+  const msg = res.body?.message || JSON.stringify(res.body);
+  const scopeHint = res.status === 403 ? ' — the private app token may be missing a CRM scope (crm.objects.contacts.write covers task writes; check Settings > Integrations > Private Apps).' : '';
+  return new Error(`HubSpot ${what} failed (${res.status}): ${msg}${scopeHint}`);
+}
+
+function badRequest(message) {
+  return Object.assign(new Error(message), { statusCode: 400 });
+}
+
+function chunk(arr, size) {
+  const out = [];
+  for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
+  return out;
+}
+
+// HubSpot-defined association type: Task -> Company.
+const TASK_TO_COMPANY = 192;
+const TASK_PROPERTIES = ['hs_task_subject', 'hs_task_body', 'hs_timestamp', 'hs_task_status', 'hs_task_priority', 'hs_task_type', 'hubspot_owner_id', 'hs_createdate'];
+const PRIORITIES = new Set(['NONE', 'LOW', 'MEDIUM', 'HIGH']);
+
+// ── My companies (cached) ────────────────────────────────────────────────
+const COMPANY_TTL_MS = 10 * 60 * 1000;
+let companyCache = null;
+
+/** Every company where I'm account_manager — Home Offices first, communities too (they take tasks as well). */
+async function getMyCompanies({ force = false } = {}) {
+  if (!force && companyCache && Date.now() - companyCache.at < COMPANY_TTL_MS) return companyCache.companies;
+  const ownerId = await getOwnerId();
+  const raw = [];
+  let after;
+  do {
+    const res = await hs('POST', '/crm/v3/objects/companies/search', {
+      filterGroups: [{ filters: [{ propertyName: 'account_manager', operator: 'EQ', value: ownerId }] }],
+      properties: ['name', 'hs_num_child_companies', 'hs_parent_company_id', 'lifecyclestage'],
+      limit: 100,
+      ...(after ? { after } : {}),
+    });
+    if (res.status !== 200) throw fail('company search', res);
+    raw.push(...(res.body.results || []));
+    after = res.body.paging?.next?.after;
+  } while (after);
+
+  const byId = new Map(raw.map((c) => [c.id, c.properties.name]));
+  const companies = raw.map((c) => {
+    const p = c.properties;
+    const parentId = p.hs_parent_company_id || null;
+    return {
+      id: c.id,
+      name: p.name || `(company ${c.id})`,
+      isHomeOffice: Number(p.hs_num_child_companies || 0) > 0,
+      parentName: parentId ? (byId.get(parentId) || null) : null,
+    };
+  }).sort((a, b) => (Number(b.isHomeOffice) - Number(a.isHomeOffice)) || a.name.localeCompare(b.name));
+
+  companyCache = { at: Date.now(), companies };
+  return companies;
+}
+
+// ── Reading tasks ────────────────────────────────────────────────────────
+async function searchOpenTasks(filters) {
+  const out = [];
+  let after;
+  do {
+    const res = await hs('POST', '/crm/v3/objects/tasks/search', {
+      filterGroups: [{ filters: [...filters, { propertyName: 'hs_task_status', operator: 'NEQ', value: 'COMPLETED' }] }],
+      properties: TASK_PROPERTIES,
+      sorts: [{ propertyName: 'hs_timestamp', direction: 'ASCENDING' }],
+      limit: 100,
+      ...(after ? { after } : {}),
+    });
+    if (res.status !== 200) throw fail('task search', res);
+    out.push(...(res.body.results || []));
+    after = res.body.paging?.next?.after;
+  } while (after);
+  return out;
+}
+
+/** task id -> [company ids], via the v4 batch association read (up to 1000 task ids a call). */
+async function getTaskCompanyIds(taskIds) {
+  const map = new Map();
+  for (const ids of chunk(taskIds, 1000)) {
+    const res = await hs('POST', '/crm/v4/associations/tasks/companies/batch/read', { inputs: ids.map((id) => ({ id })) });
+    if (res.status !== 200 && res.status !== 207) throw fail('task-company association read', res);
+    for (const r of res.body.results || []) {
+      map.set(String(r.from.id), (r.to || []).map((t) => String(t.toObjectId)));
+    }
+  }
+  return map;
+}
+
+async function getCompanyNames(ids) {
+  const names = new Map();
+  for (const batch of chunk(ids, 100)) {
+    const res = await hs('POST', '/crm/v3/objects/companies/batch/read', { properties: ['name'], inputs: batch.map((id) => ({ id })) });
+    if (res.status !== 200 && res.status !== 207) throw fail('company name read', res);
+    for (const c of res.body.results || []) names.set(c.id, c.properties.name);
+  }
+  return names;
+}
+
+function shapeTask(t, companyIds, companyNames, myOwnerId, portalId) {
+  const p = t.properties;
+  const ownerId = p.hubspot_owner_id || null;
+  return {
+    id: t.id,
+    subject: p.hs_task_subject || '(no title)',
+    body: p.hs_task_body || '',
+    dueAt: p.hs_timestamp || null,
+    status: p.hs_task_status || 'NOT_STARTED',
+    priority: p.hs_task_priority || 'NONE',
+    type: p.hs_task_type || 'TODO',
+    ownerId,
+    ownerName: ownerId ? (ownerId === String(myOwnerId) ? 'Me' : getAccountManagerName(ownerId)) : 'Unassigned',
+    companies: companyIds.map((id) => ({ id, name: companyNames.get(id) || `(company ${id})` })),
+    url: portalId ? `https://app.hubspot.com/contacts/${portalId}/task/${t.id}` : null,
+  };
+}
+
+async function listOpenTasks() {
+  const ownerId = await getOwnerId();
+  const companies = await getMyCompanies();
+  const nameById = new Map(companies.map((c) => [c.id, c.name]));
+
+  const byId = new Map();
+  for (const batch of chunk(companies.map((c) => c.id), 100)) {
+    for (const t of await searchOpenTasks([{ propertyName: 'associations.company', operator: 'IN', values: batch }])) byId.set(t.id, t);
+  }
+  for (const t of await searchOpenTasks([{ propertyName: 'hubspot_owner_id', operator: 'EQ', value: String(ownerId) }])) byId.set(t.id, t);
+
+  const tasks = [...byId.values()];
+  const assoc = await getTaskCompanyIds(tasks.map((t) => t.id));
+
+  const unknown = new Set();
+  for (const ids of assoc.values()) for (const id of ids) if (!nameById.has(id)) unknown.add(id);
+  const extraNames = unknown.size ? await getCompanyNames([...unknown]) : new Map();
+  const names = new Map([...nameById, ...extraNames]);
+
+  const portalId = process.env.HUBSPOT_PORTAL_ID || null;
+  const shaped = tasks.map((t) => shapeTask(t, assoc.get(t.id) || [], names, ownerId, portalId));
+  shaped.sort((a, b) => (a.dueAt || '9999').localeCompare(b.dueAt || '9999'));
+  return { ownerId: String(ownerId), tasks: shaped };
+}
+
+// ── Writing tasks ────────────────────────────────────────────────────────
+function cleanInput({ subject, body, dueAt, priority, status }, { partial }) {
+  const props = {};
+  if (subject !== undefined) {
+    const s = String(subject).trim();
+    if (!s) throw badRequest('Task title is required');
+    props.hs_task_subject = s.slice(0, 500);
+  } else if (!partial) {
+    throw badRequest('Task title is required');
+  }
+  if (body !== undefined) props.hs_task_body = String(body);
+  if (dueAt !== undefined) {
+    const d = new Date(dueAt);
+    if (Number.isNaN(d.getTime())) throw badRequest('Invalid due date');
+    props.hs_timestamp = d.toISOString();
+  }
+  if (priority !== undefined) {
+    if (!PRIORITIES.has(priority)) throw badRequest('Invalid priority');
+    props.hs_task_priority = priority;
+  }
+  if (status !== undefined) {
+    if (!['NOT_STARTED', 'COMPLETED'].includes(status)) throw badRequest('Invalid status');
+    props.hs_task_status = status;
+  }
+  return props;
+}
+
+async function createTask({ subject, body, dueAt, priority, companyId }) {
+  const ownerId = await getOwnerId();
+  const props = cleanInput({ subject, body, dueAt: dueAt || new Date().toISOString(), priority }, { partial: false });
+  const payload = {
+    properties: { ...props, hs_task_type: 'TODO', hs_task_status: 'NOT_STARTED', hubspot_owner_id: String(ownerId) },
+    associations: companyId ? [{
+      to: { id: String(companyId) },
+      types: [{ associationCategory: 'HUBSPOT_DEFINED', associationTypeId: TASK_TO_COMPANY }],
+    }] : [],
+  };
+  const res = await hs('POST', '/crm/v3/objects/tasks', payload);
+  if (res.status !== 201 && res.status !== 200) throw fail('task create', res);
+  const names = companyId ? await getCompanyNames([String(companyId)]) : new Map();
+  return shapeTask(res.body, companyId ? [String(companyId)] : [], names, ownerId, process.env.HUBSPOT_PORTAL_ID || null);
+}
+
+async function updateTask(id, fields) {
+  const props = cleanInput(fields, { partial: true });
+  if (Object.keys(props).length === 0) throw badRequest('Nothing to update');
+  const res = await hs('PATCH', `/crm/v3/objects/tasks/${id}`, { properties: props });
+  if (res.status !== 200) throw fail('task update', res);
+  return { id: res.body.id, properties: res.body.properties };
+}
+
+module.exports = { getMyCompanies, listOpenTasks, createTask, updateTask };
