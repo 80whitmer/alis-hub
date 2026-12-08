@@ -6,7 +6,7 @@ const {
   getOwnerId, getOwnedCompanies, getAccountManagerName, getLifecycleDataQualityFlag, LIFECYCLE_FLAG_LABELS,
   shouldDropLifecycleFlaggedAccount,
 } = require('../services/hubspotAccounts');
-const { getTicketSummaryForCompany, getDealSummaryForCompany, getOpenTasksForDeal, hubspotRecordUrl, computeContractTruth, buildImplementationProjects } = require('../services/hubspotTickets');
+const { getTicketSummaryForCompany, getDealSummaryForCompany, getOpenTasksForDeal, hubspotRecordUrl, computeContractTruth, buildImplementationProjects, hubspotRequest } = require('../services/hubspotTickets');
 const { getKeyContactsForCompany } = require('../services/hubspotContacts');
 const { getNextOccurrenceFromLink } = require('../services/googleCalendar');
 const { discoverRecurringCalls } = require('../services/recurringCallDiscovery');
@@ -1201,7 +1201,23 @@ router.get('/export-pdf', async (req, res) => {
 // one mapping shouldn't require re-running the full ~5-minute,
 // 93-account job just to confirm the fix worked. Synchronous (one or two
 // external calls, not ~93) — no job-tracking needed at this scale.
-router.post('/:hubspotCompanyId/refresh-occupancy', async (req, res) => {
+// PATCH /api/account-health/tickets/:id/priority — applies an accepted AI
+// triage suggestion. Priority only (LOW/MEDIUM/HIGH); nothing else on the
+// ticket is ever written from here.
+router.patch('/tickets/:id/priority', async (req, res) => {
+  try {
+    const { priority } = req.body || {};
+    if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ error: 'ticket id must be numeric' });
+    if (!['LOW', 'MEDIUM', 'HIGH'].includes(priority)) return res.status(400).json({ error: 'priority must be LOW, MEDIUM or HIGH' });
+    const r = await hubspotRequest('PATCH', `/crm/v3/objects/tickets/${req.params.id}`, { properties: { hs_ticket_priority: priority } });
+    if (r.status !== 200) return res.status(502).json({ error: `HubSpot ticket update failed (${r.status}): ${r.body?.message || ''}` });
+    res.json({ id: req.params.id, priority });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/:hubspotCompanyId/refresh-occupancy',async (req, res) => {
   try {
     const account = listAccountHealthSnapshots().find((a) => a.hubspot_company_id === req.params.hubspotCompanyId);
     if (!account) return res.status(404).json({ error: 'No cached account health data for this company — try Refresh first.' });

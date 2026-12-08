@@ -6,6 +6,7 @@ import {
 } from 'recharts';
 import Drawer from '../components/Drawer';
 import TasksReport from '../components/TasksReport';
+import AiAccountPanel from '../components/AiAccountPanel';
 import BackToTopButton from '../components/BackToTopButton';
 import FloatingSectionNav from '../components/FloatingSectionNav';
 import TopThreeEnhancementsCard from '../components/TopThreeEnhancementsCard';
@@ -3119,6 +3120,8 @@ function AccountDrawer({ account, onClose, companyHosts, onUpdated }) {
         <span className="text-neutral-500 uppercase tracking-wide text-xs">Contract Truth</span>
         <ContractTruthBadge account={account} />
       </div>
+
+      <AiAccountPanel account={account} />
 
       <AlisHostEditor account={account} companyHosts={companyHosts} onUpdated={onUpdated} />
       <RecurringCallEditor account={account} onUpdated={onUpdated} />
