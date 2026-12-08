@@ -18,7 +18,9 @@ const { createMcpConnection } = require('./mcpClient');
  */
 const MCP_URL = process.env.ATLASSIAN_MCP_URL || 'https://mcp.atlassian.com/v2/mcp';
 const SITE = process.env.ATLASSIAN_SITE || 'medtelligent.atlassian.net';
-const PROJECTS = (process.env.JIRA_SWEEP_PROJECTS || 'ODM').split(',').map((p) => p.trim()).filter(Boolean);
+const PROJECTS = (process.env.JIRA_SWEEP_PROJECTS || 'ODM,CS,PP').split(',').map((p) => p.trim()).filter(Boolean);
+// Friendly names for the project chips and board links (unknown keys fall back to the key).
+const PROJECT_NAMES = { ODM: 'Onboarding / Data Migration', CS: 'CS Projects', PP: 'Pharmacy Projects', ESC: 'Escalations' };
 const LOOKBACK_DAYS = Number(process.env.JIRA_SWEEP_LOOKBACK_DAYS || 45);
 // Site-specific custom field ids (read from the live ODM form, Dec 2026).
 const FIELD_HOST = 'customfield_14956'; // "ALIS Company URL"
@@ -103,7 +105,7 @@ async function sweep({ lookbackDays = LOOKBACK_DAYS } = {}) {
   const result = { at: new Date().toISOString(), scanned: 0, mapped: 0, unmapped: 0, error: null };
   try {
     if (!conn.isConnected()) throw new Error('Atlassian is not connected — sign in once from the Connections page.');
-    const jql = `project in (${PROJECTS.join(', ')}) AND updated >= -${Math.max(1, Math.round(lookbackDays))}d ORDER BY updated DESC`;
+    const jql = `project in (${PROJECTS.join(', ')}) AND (updated >= -${Math.max(1, Math.round(lookbackDays))}d OR statusCategory != Done) ORDER BY updated DESC`;
     for (const node of await searchIssues(jql)) {
       const issue = normalizeIssue(node);
       if (!issue.key) continue;
@@ -128,7 +130,11 @@ async function sweep({ lookbackDays = LOOKBACK_DAYS } = {}) {
   return result;
 }
 
-const status = () => ({ connected: conn.isConnected(), site: SITE, projects: PROJECTS, running, last });
+/** Links straight into Jira: each project's page, and a text search of the whole site. */
+const projectLinks = () => PROJECTS.map((key) => ({ key, name: PROJECT_NAMES[key] || key, url: `https://${SITE}/browse/${key}` }));
+const searchUrl = (q) => `https://${SITE}/issues/?jql=${encodeURIComponent(`text ~ "${String(q).replace(/["\\]/g, ' ').trim()}" ORDER BY updated DESC`)}`;
+
+const status = () => ({ connected: conn.isConnected(), site: SITE, projects: PROJECTS, projectLinks: projectLinks(), running, last });
 
 /** Background sweep: shortly after startup, then every JIRA_SWEEP_MINUTES (default 60; 0 disables). Skipped until signed in. */
 function startBackgroundSweep() {
@@ -139,4 +145,4 @@ function startBackgroundSweep() {
   setInterval(tick, minutes * 60 * 1000).unref();
 }
 
-module.exports = { conn, sweep, status, startBackgroundSweep, normalizeIssue, hostFrom, searchIssues };
+module.exports = { searchUrl, conn, sweep, status, startBackgroundSweep, normalizeIssue, hostFrom, searchIssues };

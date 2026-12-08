@@ -17,6 +17,15 @@ router.post('/sweep', async (req, res) => {
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
+// Search the stored issues: ?q=free text&project=CS&open=1&limit=25. Also returns a link to run the same text search in Jira.
+router.get('/search', (req, res) => {
+  try {
+    const q = String(req.query.q || '').trim();
+    const r = db.searchJiraIssues({ q, project: req.query.project || null, openOnly: req.query.open === '1', limit: Number(req.query.limit) || 25 });
+    res.json({ ...r, jiraUrl: q ? jira.searchUrl(q) : null });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
 // Stored ODM/Jira requests for one ALIS subdomain ("viva") or HubSpot company id.
 router.get('/issues', (req, res) => {
   const host = req.query.host ? String(req.query.host).toLowerCase().replace(/\.alisonline\.com$/, '') : null;

@@ -1264,6 +1264,21 @@ function listJiraIssues({ companyId = null, host = null, limit = 50 } = {}) {
   return queryAll(`SELECT * FROM jira_issues ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY updated_at DESC LIMIT ?`, [...params, limit]).map(jiraRow);
 }
 
+/** Free-text search over stored issues (key, title, assignee, status, ALIS subdomain, request type). */
+function searchJiraIssues({ q = '', project = null, openOnly = false, limit = 25 } = {}) {
+  const where = []; const params = [];
+  for (const term of String(q).toLowerCase().split(/\s+/).filter(Boolean).slice(0, 6)) {
+    where.push(`(LOWER(issue_key) LIKE ? OR LOWER(summary) LIKE ? OR LOWER(COALESCE(assignee,'')) LIKE ? OR LOWER(COALESCE(status,'')) LIKE ? OR LOWER(COALESCE(alis_host,'')) LIKE ? OR LOWER(COALESCE(request_type,'')) LIKE ?)`);
+    params.push(...Array(6).fill(`%${term}%`));
+  }
+  if (project) { where.push('project = ?'); params.push(String(project).toUpperCase()); }
+  if (openOnly) where.push("COALESCE(status_category,'') != 'done'");
+  const w = where.length ? 'WHERE ' + where.join(' AND ') : '';
+  const total = queryAll(`SELECT COUNT(*) AS n FROM jira_issues ${w}`, params)[0]?.n || 0;
+  const issues = queryAll(`SELECT * FROM jira_issues ${w} ORDER BY updated_at DESC LIMIT ?`, [...params, Math.min(Math.max(1, limit), 200)]).map(jiraRow);
+  return { total, issues };
+}
+
 // Gmail metadata (Phase 3). No message bodies are ever stored; the subject is kept
 // locally for display only and is never sent to an AI service.
 function upsertEmailThread(t) {
@@ -2544,7 +2559,7 @@ function getTeamAmSnapshot(hubspotCompanyId) {
 }
 
 module.exports = {
-  listMeetingSweepIndex, listAccountSignalsBySource, deleteAccountSignal, hasAccountSignal, upsertEmailThread, getEmailThreadHistoryIds, listEmailThreads, markEmailCompanySwept, getEmailCompanySwept, getCompanyIdForHost, upsertJiraIssue, listJiraIssues, listAnalyzedMeetingSweeps, upsertAccountSignal, listAccountSignals, addCompanyDomain, listCompanyDomains, listKeyContactEmails, recordAiCall, summarizeAiCalls,
+  listMeetingSweepIndex, listAccountSignalsBySource, deleteAccountSignal, hasAccountSignal, upsertEmailThread, getEmailThreadHistoryIds, listEmailThreads, markEmailCompanySwept, getEmailCompanySwept, getCompanyIdForHost, upsertJiraIssue, listJiraIssues, searchJiraIssues, listAnalyzedMeetingSweeps, upsertAccountSignal, listAccountSignals, addCompanyDomain, listCompanyDomains, listKeyContactEmails, recordAiCall, summarizeAiCalls,
   getMeetingSweep, addMeetingSweep, listPendingMeetingSweeps, setMeetingSweepStatus, listMeetingSweepTitlesOnDate,
   initDb, getDb, createJob, getJob, listJobs, setJobStatus, setItemStatus,
   deleteJob, cancelJob, pauseJob, resumeJob, addGLSyncDetail, getGLSyncDetails,

@@ -124,6 +124,65 @@ function MeetingCard({ sweep, reload }) {
   );
 }
 
+function JiraSearch({ jira }) {
+  const [q, setQ] = useState('');
+  const [project, setProject] = useState('');
+  const [openOnly, setOpenOnly] = useState(true);
+  const [res, setRes] = useState(null);
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    const t = setTimeout(() => {
+      const qs = new URLSearchParams({ q, limit: '25', ...(project ? { project } : {}), ...(openOnly ? { open: '1' } : {}) });
+      fetch(`/api/atlassian/search?${qs}`).then(async (r) => {
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.error || `Request failed (${r.status})`);
+        setRes(d); setErr('');
+      }).catch((e) => setErr(e.message));
+    }, 250);
+    return () => clearTimeout(t);
+  }, [q, project, openOnly, jira.last?.at]);
+  const chip = (active) => `text-xs px-2 py-0.5 rounded-full border ${active ? 'bg-primary-50 border-primary-300 text-primary-700' : 'bg-white border-neutral-300 text-neutral-600 hover:bg-neutral-100'}`;
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search tickets: client, key, title, assignee, status…"
+          className="flex-1 min-w-[14rem] text-sm border border-neutral-300 rounded px-2 py-1" />
+        <label className="text-xs text-neutral-600 flex items-center gap-1"><input type="checkbox" checked={openOnly} onChange={(e) => setOpenOnly(e.target.checked)} /> open only</label>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <button type="button" className={chip(!project)} onClick={() => setProject('')}>All</button>
+        {(jira.projectLinks || []).map((p) => (
+          <span key={p.key} className="inline-flex items-center gap-1">
+            <button type="button" className={chip(project === p.key)} onClick={() => setProject(project === p.key ? '' : p.key)}>{p.name}</button>
+            <a href={p.url} target="_blank" rel="noreferrer" title={`Open ${p.key} in Jira`} className="text-xs text-primary-600 hover:underline">{p.key} ↗</a>
+          </span>
+        ))}
+      </div>
+      {err && <p className="text-xs text-red-700">{err}</p>}
+      {res && (
+        <>
+          <ul className="divide-y divide-neutral-100 border border-neutral-100 rounded">
+            {res.issues.map((i) => (
+              <li key={i.key} className="flex items-baseline gap-2 px-2 py-1.5 text-sm">
+                <a href={i.url} target="_blank" rel="noreferrer" className="font-medium text-primary-600 hover:underline shrink-0">{i.key}</a>
+                <span className="truncate">{i.summary}</span>
+                {i.assignee && <span className="text-xs text-neutral-400 shrink-0">{i.assignee}</span>}
+                {!i.companyId && i.host && <span className="text-xs text-amber-700 shrink-0" title="ALIS subdomain not mapped to an account">unmapped</span>}
+                <span className={`ml-auto shrink-0 text-xs px-1.5 py-0.5 rounded border ${statusTone(i.statusCategory)}`}>{i.status}</span>
+              </li>
+            ))}
+            {!res.issues.length && <li className="px-2 py-2 text-sm text-neutral-500">No stored tickets match.</li>}
+          </ul>
+          <div className="flex items-center gap-3 text-xs text-neutral-500">
+            <span>Showing {res.issues.length} of {fmt(res.total)}.</span>
+            {res.jiraUrl && <a href={res.jiraUrl} target="_blank" rel="noreferrer" className="text-primary-600 hover:underline">Search all of Jira for “{q.trim()}” ↗</a>}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 function JiraCard({ jira, reload }) {
   const st = jira.stored;
   return (
@@ -136,22 +195,11 @@ function JiraCard({ jira, reload }) {
         <Stat label="open, unassigned" value={fmt(st.unassignedOpen)} tone={st.unassignedOpen ? 'text-red-700' : undefined} />
       </div>
       <p className="text-xs text-neutral-500">
-        {jira.site} · projects {jira.projects.join(', ')}. {jira.last?.at ? `Last run ${when(jira.last.at)}.` : 'Has not run since the server started (runs automatically every hour).'}
+        {jira.site} · projects {jira.projects.join(', ')} (recently updated plus everything still open). {jira.last?.at ? `Last run ${when(jira.last.at)}.` : 'Has not run since the server started (runs automatically every hour).'}
         {jira.running && ' Running now…'}
       </p>
       {jira.last?.error && <p className="text-xs text-red-700">{jira.last.error}</p>}
-      {!!st.recent.length && (
-        <ul className="divide-y divide-neutral-100 border border-neutral-100 rounded">
-          {st.recent.map((i) => (
-            <li key={i.key} className="flex items-baseline gap-2 px-2 py-1.5 text-sm">
-              <a href={i.url} target="_blank" rel="noreferrer" className="font-medium text-primary-600 hover:underline shrink-0">{i.key}</a>
-              <span className="truncate">{i.summary}</span>
-              {!i.mapped && <span className="text-xs text-amber-700 shrink-0" title="No ALIS subdomain mapped to an account">unmapped</span>}
-              <span className={`ml-auto shrink-0 text-xs px-1.5 py-0.5 rounded border ${statusTone(i.statusCategory)}`}>{i.status}</span>
-            </li>
-          ))}
-        </ul>
-      )}
+      <JiraSearch jira={jira} />
       {!!st.unmappedHosts.length && (
         <div>
           <h3 className="text-xs font-semibold text-neutral-500 uppercase tracking-wide mb-1">Subdomains to map to an account (adds them to the timeline)</h3>
