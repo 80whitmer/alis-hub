@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import TasksReport from '../components/TasksReport';
+import BackToTopButton from '../components/BackToTopButton';
+import FloatingSectionNav from '../components/FloatingSectionNav';
 
 /**
  * Tasks — fast-capture view of my HubSpot tasks. Open tasks on companies I'm
@@ -315,6 +317,7 @@ function TaskRow({ task, onChange, onError, selectMode = false, selected = false
 
 // ── page ─────────────────────────────────────────────────────────────────
 const BUCKETS = [
+  { key: 'high', label: 'High priority', color: 'text-red-700' },
   { key: 'overdue', label: 'Overdue', color: 'text-red-700' },
   { key: 'today', label: 'Today', color: 'text-amber-700' },
   { key: 'week', label: 'This week', color: 'text-primary-700' },
@@ -338,7 +341,7 @@ export default function Tasks() {
   const [showAll, setShowAll] = useState({});
   const BUCKET_CAP = 25;
   const recentRef = useRef([]);
-  const [collapsed, setCollapsed] = useState({ report: true });
+  const [collapsed, setCollapsed] = useState({ high: true, overdue: true, week: true, later: true, none: true, report: true });
   const [selectMode, setSelectMode] = useState(false);
   const [selected, setSelected] = useState(() => new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -370,7 +373,7 @@ export default function Tasks() {
 
   const grouped = useMemo(() => {
     const g = Object.fromEntries(BUCKETS.map((b) => [b.key, []]));
-    for (const t of visible) g[bucketOf(t)].push(t);
+    for (const t of visible) { g[bucketOf(t)].push(t); if (t.priority === 'HIGH') g.high.push(t); }
     // Overdue reads nearest-first: the 2-day-old task matters more than the 2-year-old one.
     g.overdue.sort((a, b) => b.dueAt.localeCompare(a.dueAt));
     return g;
@@ -427,7 +430,7 @@ export default function Tasks() {
 
   return (
     <div className="max-w-5xl mx-auto space-y-5">
-      <div className="flex items-end justify-between">
+      <div id="tasks-top" className="flex items-end justify-between">
         <div>
           <h1 className="text-2xl font-bold text-neutral-900">Tasks</h1>
           <p className="text-sm text-neutral-600 mt-1">
@@ -438,6 +441,16 @@ export default function Tasks() {
       </div>
 
       <CaptureBar companies={companies} onCreated={(t) => { recentRef.current.push({ at: Date.now(), task: t }); setTasks((prev) => [t, ...prev]); }} />
+
+      <section id="tasks-report" className="bg-white border border-neutral-200 rounded-lg shadow-sm scroll-mt-4">
+        <div className={`px-3 py-2 ${collapsed.report ? '' : 'border-b border-neutral-200'}`}>
+          <button type="button" className="flex items-center gap-2 text-sm font-semibold text-neutral-700" onClick={() => toggleCollapsed('report')} aria-expanded={!collapsed.report}>
+            <span className="text-xs text-neutral-400">{collapsed.report ? '▶' : '▼'}</span>
+            Tasks reporting <span className="text-neutral-400 font-normal">— open, overdue and closed over time</span>
+          </button>
+        </div>
+        {!collapsed.report && <div className="p-4"><TasksReport /></div>}
+      </section>
 
       {error && <div className="text-sm text-red-700 bg-red-50 border border-red-200 rounded p-3">{error}</div>}
 
@@ -503,15 +516,12 @@ export default function Tasks() {
 
       {!loading && visible.length === 0 && !error && <div className="text-sm text-neutral-500">No open tasks. Add one above.</div>}
 
-      <section id="tasks-report" className="bg-white border border-neutral-200 rounded-lg shadow-sm scroll-mt-4">
-        <div className={`px-3 py-2 ${collapsed.report ? '' : 'border-b border-neutral-200'}`}>
-          <button type="button" className="flex items-center gap-2 text-sm font-semibold text-neutral-700" onClick={() => toggleCollapsed('report')} aria-expanded={!collapsed.report}>
-            <span className="text-xs text-neutral-400">{collapsed.report ? '▶' : '▼'}</span>
-            Tasks reporting <span className="text-neutral-400 font-normal">— open, overdue and closed over time</span>
-          </button>
-        </div>
-        {!collapsed.report && <div className="p-4"><TasksReport /></div>}
-      </section>
+      <FloatingSectionNav
+        watchSectionId="tasks-top"
+        sections={[{ category: 'Task sections', items: pills.map((p) => p.label) }]}
+        onSelect={(label) => jumpTo(pills.find((p) => p.label === label).key)}
+      />
+      <BackToTopButton />
     </div>
   );
 }
