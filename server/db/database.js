@@ -562,6 +562,25 @@ async function initDb() {
   `);
   db.run(`CREATE UNIQUE INDEX IF NOT EXISTS idx_kpi_metric_history_daily ON kpi_metric_history(scope, scope_key, metric_key, recorded_date);`);
 
+  // Meeting-notes sweep (Dec 2026): one row per Google Drive "Notes by Gemini"
+  // doc the sweep has analyzed, keyed by Drive file id so a doc is only ever
+  // processed once. status: 'pending' (proposals waiting for review),
+  // 'reviewed' (user finished/dismissed), 'empty' (nothing actionable), or
+  // 'error'. analysis_json holds the proposals; nothing in HubSpot is created
+  // by the sweep itself.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS meeting_sweeps (
+      file_id        TEXT PRIMARY KEY,
+      title          TEXT,
+      meeting_date   TEXT,
+      file_url       TEXT,
+      status         TEXT NOT NULL,
+      analysis_json  TEXT,
+      error          TEXT,
+      created_at     TEXT DEFAULT (datetime('now'))
+    );
+  `);
+
   // 2026) — this app has no calendar API integration (no OAuth flow for
   // any provider exists anywhere in the codebase; HubSpot's own
   // private-app token is a static-token pattern, not something a
@@ -1065,6 +1084,27 @@ function run(sql, params = []) {
   const rowsModified = db.getRowsModified();
   saveToDisk();
   return rowsModified;
+}
+
+function getMeetingSweep(fileId) {
+  return queryOne('SELECT file_id, status FROM meeting_sweeps WHERE file_id = ?', [fileId]);
+}
+
+function addMeetingSweep({ fileId, title, meetingDate, fileUrl, status, analysis, error }) {
+  run(
+    `INSERT OR REPLACE INTO meeting_sweeps (file_id, title, meeting_date, file_url, status, analysis_json, error) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [fileId, title, meetingDate, fileUrl, status, analysis ? JSON.stringify(analysis) : null, error || null]
+  );
+}
+
+/** Pending meetings (newest first) with their proposals parsed. */
+function listPendingMeetingSweeps() {
+  return queryAll(`SELECT * FROM meeting_sweeps WHERE status = 'pending' ORDER BY meeting_date DESC, created_at DESC`)
+    .map((r) => ({ fileId: r.file_id, title: r.title, meetingDate: r.meeting_date, url: r.file_url, analysis: r.analysis_json ? JSON.parse(r.analysis_json) : null }));
+}
+
+function setMeetingSweepStatus(fileId, status) {
+  return run('UPDATE meeting_sweeps SET status = ? WHERE file_id = ?', [status, fileId]);
 }
 
 function createJob({ id, type, label, payload, total, items = [] }) {
@@ -2275,6 +2315,7 @@ function getTeamAmSnapshot(hubspotCompanyId) {
 }
 
 module.exports = {
+  getMeetingSweep, addMeetingSweep, listPendingMeetingSweeps, setMeetingSweepStatus,
   initDb, getDb, createJob, getJob, listJobs, setJobStatus, setItemStatus,
   deleteJob, cancelJob, pauseJob, resumeJob, addGLSyncDetail, getGLSyncDetails,
   addKpiSnapshot, getKpiSnapshot, updateKpiSnapshotSummary, syncJobItems,

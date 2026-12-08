@@ -11,7 +11,13 @@ const { google } = require('googleapis');
  * Read-only calendar access only (calendar.readonly) -- alis-hub only needs
  * to pull events in, not create/modify them.
  */
-const SCOPES = ['https://www.googleapis.com/auth/calendar.readonly'];
+// drive.readonly was added (Dec 2026) for the meeting-notes sweep, which reads
+// Google Meet "Notes by Gemini" docs from one Drive folder. Still read-only.
+// Tokens granted before this lack the Drive scope; re-run /api/google/oauth/start.
+const SCOPES = [
+  'https://www.googleapis.com/auth/calendar.readonly',
+  'https://www.googleapis.com/auth/drive.readonly',
+];
 
 const TOKEN_DIR = path.join(__dirname, '..', 'auth');
 const TOKEN_PATH = path.join(TOKEN_DIR, 'google-tokens.json');

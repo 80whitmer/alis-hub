@@ -6,7 +6,7 @@ const {
   getOwnerId, getOwnedCompanies, getAccountManagerName, getLifecycleDataQualityFlag, LIFECYCLE_FLAG_LABELS,
   shouldDropLifecycleFlaggedAccount,
 } = require('../services/hubspotAccounts');
-const { getTicketSummaryForCompany, getDealSummaryForCompany, getOpenTasksForDeal, hubspotRecordUrl, computeContractTruth, buildImplementationProjects, hubspotRequest } = require('../services/hubspotTickets');
+const { getTicketSummaryForCompany, getDealSummaryForCompany, getOpenTasksForDeal, hubspotRecordUrl, computeContractTruth, buildImplementationProjects, hubspotRequest, chunk } = require('../services/hubspotTickets');
 const { getKeyContactsForCompany } = require('../services/hubspotContacts');
 const { getNextOccurrenceFromLink } = require('../services/googleCalendar');
 const { discoverRecurringCalls } = require('../services/recurringCallDiscovery');
@@ -1222,6 +1222,57 @@ router.post('/ai-signals/run', async (req, res) => {
     res.status(err.statusCode || 500).json({ error: err.message });
   } finally {
     aiSignalsRunning = false;
+  }
+});
+
+// AI portfolio ticket triage — same in-memory last-run pattern as ai-signals.
+let lastTriage = null;
+let triageRunning = false;
+router.get('/ai-triage', (req, res) => {
+  res.json({ running: triageRunning, ...(lastTriage || { at: null, results: null }) });
+});
+router.post('/ai-triage/run', async (req, res) => {
+  if (triageRunning) return res.status(409).json({ error: 'A triage is already running' });
+  triageRunning = true;
+  try {
+    const accounts = getEnrichedAccounts().filter((a) => !a.lifecycle_flag);
+    if (!accounts.length) return res.status(400).json({ error: 'No accounts loaded — refresh the dashboard first' });
+    lastTriage = await require('../services/ai/portfolioTriage').triagePortfolio(accounts);
+    res.json({ running: false, ...lastTriage });
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ error: err.message });
+  } finally {
+    triageRunning = false;
+  }
+});
+
+// POST /api/account-health/tickets/priority-batch — applies the SELECTED
+// triage suggestions (priority only), 100 per HubSpot batch call.
+router.post('/tickets/priority-batch', async (req, res) => {
+  try {
+    const updates = Array.isArray(req.body?.updates) ? req.body.updates : [];
+    if (!updates.length || updates.length > 500) return res.status(400).json({ error: 'updates must contain 1-500 items' });
+    if (!updates.every((u) => /^\d+$/.test(String(u.id)) && ['LOW', 'MEDIUM', 'HIGH'].includes(u.priority))) {
+      return res.status(400).json({ error: 'each update needs a numeric id and priority LOW, MEDIUM or HIGH' });
+    }
+    const applied = [];
+    const failed = [];
+    for (const batch of chunk(updates, 100)) {
+      const r = await hubspotRequest('POST', '/crm/v3/objects/tickets/batch/update', {
+        inputs: batch.map((u) => ({ id: String(u.id), properties: { hs_ticket_priority: u.priority } })),
+      });
+      if (r.status === 200 || r.status === 207) {
+        const done = new Set((r.body.results || []).map((x) => String(x.id)));
+        for (const u of batch) (done.has(String(u.id)) ? applied : failed).push(String(u.id));
+      } else failed.push(...batch.map((u) => String(u.id)));
+    }
+    if (lastTriage?.results) {
+      const setP = new Map(updates.map((u) => [String(u.id), u.priority]));
+      for (const t of lastTriage.results) if (applied.includes(t.id)) t.applied = setP.get(t.id);
+    }
+    res.json({ applied, failed });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
 });
 

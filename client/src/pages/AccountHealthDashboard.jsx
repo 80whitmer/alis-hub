@@ -8,6 +8,7 @@ import Drawer from '../components/Drawer';
 import TasksReport from '../components/TasksReport';
 import AiAccountPanel from '../components/AiAccountPanel';
 import ChurnUpsellSection from '../components/ChurnUpsellSection';
+import PortfolioTriageSection from '../components/PortfolioTriageSection';
 import BackToTopButton from '../components/BackToTopButton';
 import FloatingSectionNav from '../components/FloatingSectionNav';
 import TopThreeEnhancementsCard from '../components/TopThreeEnhancementsCard';
@@ -384,7 +385,7 @@ const SectionSearchFilterContext = createContext(null);
 const OVERVIEW_SECTIONS = [
   { category: 'Accounts', items: ['Accounts', 'AM KPI', 'Churn & Upsell Signals', 'Communities by Tier', 'Companies by Tier', 'Health Score by Tier', 'Health Score Trend', 'Key Contacts', 'Onboarding', 'Portfolio Entitlements', 'Recurring Calls', 'Tasks', 'Tier KPIs'].sort((a, b) => a.localeCompare(b)) },
   { category: 'Financials', items: ['All Deals', 'ARR Added This Year', 'ARR by Tier', 'ARR Personally Closed', 'Community Revenue & Occupancy', 'Cost to Serve by Tier', 'Deals by Type'].sort((a, b) => a.localeCompare(b)) },
-  { category: 'Tickets', items: ['Enhancement Requests', 'Enhancement Requests: Top 3', 'Ticket Activity', 'Ticket Volume by Client Tier', 'Tickets by Category Closed', 'Tickets by Category Open', 'Tickets: ALIS Internal', 'Tickets: Escalation'].sort((a, b) => a.localeCompare(b)) },
+  { category: 'Tickets', items: ['Enhancement Requests', 'Enhancement Requests: Top 3', 'Ticket Activity', 'Ticket Triage (AI)', 'Ticket Volume by Client Tier', 'Tickets by Category Closed', 'Tickets by Category Open', 'Tickets: ALIS Internal', 'Tickets: Escalation'].sort((a, b) => a.localeCompare(b)) },
 ];
 
 function SectionCard({ title, children, description, action, collapsible = true, defaultExpanded = true }) {
@@ -6283,7 +6284,11 @@ export default function AccountHealthDashboard() {
             <ChurnUpsellSection onOpenAccount={(id) => { const a = accounts.find((x) => x.hubspot_company_id === id); if (a) setSelected(a); }} />
           </SectionCard>
 
-          <SectionCard title="Tasks"description="Open, overdue, and recently closed HubSpot tasks on your accounts — a daily trend, captured on each Refresh and whenever the Tasks tab loads" defaultExpanded={false}>
+          <SectionCard title="Ticket Triage (AI)" description="AI priority, reason and next step for every open (non-enhancement) ticket across your accounts — check the ones to act on and push the priority to HubSpot" defaultExpanded={false}>
+            <PortfolioTriageSection onOpenAccount={(id) => { const a = accounts.find((x) => x.hubspot_company_id === id); if (a) setSelected(a); }} />
+          </SectionCard>
+
+          <SectionCard title="Tasks" description="Open, overdue, and recently closed HubSpot tasks on your accounts — a daily trend, captured on each Refresh and whenever the Tasks tab loads" defaultExpanded={false}>
             <TasksReport />
           </SectionCard>
 

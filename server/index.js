@@ -32,6 +32,8 @@ const pinnedNotesRouter = require('./api/pinnedNotes');
 const accountTruthRouter = require('./api/accountTruth');
 const tasksRouter = require('./api/tasks');
 const aiRouter = require('./api/ai');
+const meetingsRouter = require('./api/meetings');
+const { startBackgroundSweep } = require('./services/meetingSweep');
 
 const app  = express();
 const PORT = process.env.PORT || 3000;
@@ -77,6 +79,7 @@ app.use('/api/pinned-notes', pinnedNotesRouter);
 app.use('/api/account-truth', accountTruthRouter);
 app.use('/api/tasks', tasksRouter);
 app.use('/api/ai', aiRouter);
+app.use('/api/meetings', meetingsRouter);
 app.get('/api/health', (_, res) => res.json({ ok: true, ts: Date.now() }));
 
 // Error handler middleware — must be last
@@ -88,6 +91,7 @@ app.use((err, req, res, next) => {
 initDb().then(() => {
   app.listen(PORT, () => {
     console.log(`\n🚀  alis-hub server running at http://localhost:${PORT}\n`);
+    startBackgroundSweep();
   });
 }).catch(err => {
   console.error('Failed to initialize DB:', err);

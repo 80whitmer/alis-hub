@@ -21,9 +21,10 @@ const obj = (properties, required) => ({ type: 'OBJECT', properties, required: r
 
 const MAX_CHARS = 120000;
 
-async function analyzeMeeting({ transcript, meetingDate, companyNames }) {
-  const text = String(transcript || '').trim();
+async function analyzeMeeting({ transcript, meetingDate, companyNames, truncate = false }) {
+  let text = String(transcript || '').trim();
   if (text.length < 40) throw Object.assign(new Error('Paste the meeting transcript or notes first'), { statusCode: 400 });
+  if (truncate && text.length > MAX_CHARS) text = text.slice(0, MAX_CHARS);
   if (text.length > MAX_CHARS) throw Object.assign(new Error(`Transcript is too long (${text.length.toLocaleString()} characters; max ${MAX_CHARS.toLocaleString()}). Paste the relevant part.`), { statusCode: 400 });
   const names = (Array.isArray(companyNames) ? companyNames : []).map((n) => String(n).slice(0, 100)).slice(0, 300);
   const date = /^\d{4}-\d{2}-\d{2}$/.test(meetingDate || '') ? meetingDate : new Date().toISOString().slice(0, 10);

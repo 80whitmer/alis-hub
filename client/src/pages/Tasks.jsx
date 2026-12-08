@@ -437,18 +437,11 @@ function AiAssistant({ tasks, onSetHigh, onComplete, onError }) {
 }
 
 // ── meeting -> tasks ─────────────────────────────────────────────────────
-// Paste a transcript or notes; Gemini proposes tasks/follow-ups/notes. Nothing
-// is created in HubSpot until rows are checked and "Create selected" is hit.
-// Transcripts are sent as-is, so this is for account-level meetings only.
-function MeetingAssistant({ companies, onCreated, onError }) {
-  const [open, setOpen] = useState(false);
-  const [text, setText] = useState('');
-  const [meetingDate, setMeetingDate] = useState(toInput(new Date()));
-  const [busy, setBusy] = useState(false);
-  const [creating, setCreating] = useState(false);
-  const [analysis, setAnalysis] = useState(null);
-  const [rows, setRows] = useState([]);
-
+// Proposals come from pasted text (MeetingAssistant) or from the Drive sweep
+// (MeetingInbox). Nothing is created in HubSpot until rows are checked and
+// "Create selected" is hit. Notes text is sent to Gemini as-is, so this is for
+// account-level meetings only.
+function ProposalReview({ analysis, companies, onCreated, onError, onDone }) {
   const resolveCompany = (name, fallbackText) => {
     if (name) {
       const exact = companies.find((c) => c.name.toLowerCase() === name.toLowerCase());
@@ -456,23 +449,16 @@ function MeetingAssistant({ companies, onCreated, onError }) {
     }
     return matchCompanies(`${name || ''} ${fallbackText || ''}`, companies)[0]?.id ?? null;
   };
-
-  async function analyze() {
-    setBusy(true); onError(''); setAnalysis(null); setRows([]);
-    try {
-      const res = await fetch('/api/ai/meeting', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ transcript: text, meetingDate }) });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
-      setAnalysis(data);
-      const due = (d, plusDays) => d || toInput(addDays(new Date(), plusDays));
-      let n = 0;
-      setRows([
-        ...data.tasks.map((t) => ({ key: `r${n++}`, kind: 'task', title: t.title, companyId: resolveCompany(t.company, t.title), due: due(t.dueDate, 3), high: t.priority === 'HIGH', checked: true, note: t.evidence })),
-        ...data.waitingOn.map((w) => ({ key: `r${n++}`, kind: 'followup', title: w.followUpTitle, companyId: resolveCompany(w.company, w.followUpTitle), due: due(w.followUpDate, 7), high: false, checked: false, note: `Waiting on ${w.who}: ${w.what}` })),
-        ...data.notes.map((nt) => ({ key: `r${n++}`, kind: 'note', title: nt.body, companyId: resolveCompany(nt.company, nt.body), checked: false })),
-      ]);
-    } catch (e) { onError(e.message); } finally { setBusy(false); }
-  }
+  const [rows, setRows] = useState(() => {
+    const due = (d, plusDays) => d || toInput(addDays(new Date(), plusDays));
+    let n = 0;
+    return [
+      ...analysis.tasks.map((t) => ({ key: `r${n++}`, kind: 'task', title: t.title, companyId: resolveCompany(t.company, t.title), due: due(t.dueDate, 3), high: t.priority === 'HIGH', checked: true, note: t.evidence })),
+      ...analysis.waitingOn.map((w) => ({ key: `r${n++}`, kind: 'followup', title: w.followUpTitle, companyId: resolveCompany(w.company, w.followUpTitle), due: due(w.followUpDate, 7), high: false, checked: false, note: `Waiting on ${w.who}: ${w.what}` })),
+      ...analysis.notes.map((nt) => ({ key: `r${n++}`, kind: 'note', title: nt.body, companyId: resolveCompany(nt.company, nt.body), checked: false })),
+    ];
+  });
+  const [creating, setCreating] = useState(false);
 
   const patchRow = (key, fields) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...fields } : r)));
   const selected = rows.filter((r) => r.checked);
@@ -497,6 +483,68 @@ function MeetingAssistant({ companies, onCreated, onError }) {
 
   const LABEL = { task: 'Task', followup: 'Follow-up', note: 'Note' };
   return (
+    <div className="space-y-3">
+      {analysis.summary && <p className="text-sm text-neutral-700">{analysis.summary}</p>}
+      {analysis.blockers.length > 0 && (
+        <div className="text-sm border border-amber-200 bg-amber-50 rounded p-2">
+          <div className="text-xs font-semibold text-amber-800 uppercase tracking-wide mb-1">Blockers raised</div>
+          <ul className="list-disc pl-5">{analysis.blockers.map((b, i) => <li key={i}>{b.text}{b.company && <span className="text-xs text-amber-700 ml-1">({b.company})</span>}</li>)}</ul>
+        </div>
+      )}
+      {rows.length === 0 && <p className="text-sm text-neutral-500">No proposals left.</p>}
+      <ul className="space-y-2">
+        {rows.map((r) => (
+          <li key={r.key} className="border border-neutral-100 rounded p-2 space-y-1.5">
+            <div className="flex items-start gap-2">
+              <input type="checkbox" className="mt-1.5" checked={r.checked} onChange={(e) => patchRow(r.key, { checked: e.target.checked })} />
+              <span className="text-[11px] px-1.5 py-0.5 mt-0.5 rounded bg-neutral-100 text-neutral-600 shrink-0">{LABEL[r.kind]}</span>
+              {r.kind === 'note'
+                ? <textarea className="flex-1 border border-neutral-300 rounded px-2 py-1 text-sm h-16" value={r.title} onChange={(e) => patchRow(r.key, { title: e.target.value })} />
+                : <input className="flex-1 border border-neutral-300 rounded px-2 py-1 text-sm" value={r.title} onChange={(e) => patchRow(r.key, { title: e.target.value })} />}
+            </div>
+            <div className="flex flex-wrap items-center gap-3 pl-6 text-xs">
+              <CompanyPicker companies={companies} candidates={[]} value={r.companyId} onChange={(id) => patchRow(r.key, { companyId: id })} />
+              {r.kind !== 'note' && <>
+                <label className="flex items-center gap-1">Due <input type="date" className="border border-neutral-300 rounded px-1 py-0.5" value={r.due} onChange={(e) => e.target.value && patchRow(r.key, { due: e.target.value })} /></label>
+                <label className="flex items-center gap-1"><input type="checkbox" checked={r.high} onChange={(e) => patchRow(r.key, { high: e.target.checked })} /> High priority</label>
+              </>}
+              {r.note && <span className="text-neutral-400 italic">{r.note}</span>}
+              {r.kind === 'note' && !r.companyId && <span className="text-amber-700">Pick a company to save this note</span>}
+            </div>
+          </li>
+        ))}
+      </ul>
+      <div className="flex items-center gap-3 text-xs">
+        {rows.length > 0 && (
+          <button type="button" className="btn-primary text-xs" disabled={!selected.length || creating || needsCompany} onClick={createSelected}>
+            {creating ? 'Creating…' : `Create selected in HubSpot (${selected.length})`}
+          </button>
+        )}
+        {onDone && <button type="button" className="px-2 py-1 rounded border border-neutral-300 hover:bg-neutral-100" onClick={onDone}>{rows.length ? 'Dismiss meeting' : 'Done'}</button>}
+        <span className="text-neutral-400">Tasks and follow-ups are created as tasks assigned to you; notes are saved on the company record.</span>
+      </div>
+    </div>
+  );
+}
+
+function MeetingAssistant({ companies, onCreated, onError }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState('');
+  const [meetingDate, setMeetingDate] = useState(toInput(new Date()));
+  const [busy, setBusy] = useState(false);
+  const [analysis, setAnalysis] = useState(null);
+
+  async function analyze() {
+    setBusy(true); onError(''); setAnalysis(null);
+    try {
+      const res = await fetch('/api/ai/meeting', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ transcript: text, meetingDate }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+      setAnalysis(data);
+    } catch (e) { onError(e.message); } finally { setBusy(false); }
+  }
+
+  return (
     <div className="bg-white border border-neutral-200 rounded-lg shadow-sm p-3 space-y-3">
       <button type="button" className="flex items-center gap-2 text-sm font-semibold text-neutral-700" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
         <span className="text-xs text-neutral-400">{open ? '▼' : '▶'}</span> Meeting → tasks
@@ -511,49 +559,76 @@ function MeetingAssistant({ companies, onCreated, onError }) {
             <button type="button" className="btn-primary text-xs" disabled={busy || text.trim().length < 40} onClick={analyze}>{busy ? 'Reading…' : 'Find follow-ups'}</button>
             <span className="text-neutral-400">The full text is sent to Gemini — paste account-level meetings only, nothing with resident names or health details.</span>
           </div>
+          {analysis && <ProposalReview key={analysis.summary} analysis={analysis} companies={companies} onCreated={onCreated} onError={onError} onDone={() => setAnalysis(null)} />}
+        </div>
+      )}
+    </div>
+  );
+}
 
-          {analysis && (
-            <div className="space-y-3">
-              {analysis.summary && <p className="text-sm text-neutral-700">{analysis.summary}</p>}
-              {analysis.blockers.length > 0 && (
-                <div className="text-sm border border-amber-200 bg-amber-50 rounded p-2">
-                  <div className="text-xs font-semibold text-amber-800 uppercase tracking-wide mb-1">Blockers raised</div>
-                  <ul className="list-disc pl-5">{analysis.blockers.map((b, i) => <li key={i}>{b.text}{b.company && <span className="text-xs text-amber-700 ml-1">({b.company})</span>}</li>)}</ul>
-                </div>
-              )}
-              {rows.length === 0 && <p className="text-sm text-neutral-500">No proposals left.</p>}
-              <ul className="space-y-2">
-                {rows.map((r) => (
-                  <li key={r.key} className="border border-neutral-100 rounded p-2 space-y-1.5">
-                    <div className="flex items-start gap-2">
-                      <input type="checkbox" className="mt-1.5" checked={r.checked} onChange={(e) => patchRow(r.key, { checked: e.target.checked })} />
-                      <span className="text-[11px] px-1.5 py-0.5 mt-0.5 rounded bg-neutral-100 text-neutral-600 shrink-0">{LABEL[r.kind]}</span>
-                      {r.kind === 'note'
-                        ? <textarea className="flex-1 border border-neutral-300 rounded px-2 py-1 text-sm h-16" value={r.title} onChange={(e) => patchRow(r.key, { title: e.target.value })} />
-                        : <input className="flex-1 border border-neutral-300 rounded px-2 py-1 text-sm" value={r.title} onChange={(e) => patchRow(r.key, { title: e.target.value })} />}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-3 pl-6 text-xs">
-                      <CompanyPicker companies={companies} candidates={[]} value={r.companyId} onChange={(id) => patchRow(r.key, { companyId: id })} />
-                      {r.kind !== 'note' && <>
-                        <label className="flex items-center gap-1">Due <input type="date" className="border border-neutral-300 rounded px-1 py-0.5" value={r.due} onChange={(e) => e.target.value && patchRow(r.key, { due: e.target.value })} /></label>
-                        <label className="flex items-center gap-1"><input type="checkbox" checked={r.high} onChange={(e) => patchRow(r.key, { high: e.target.checked })} /> High priority</label>
-                      </>}
-                      {r.note && <span className="text-neutral-400 italic">{r.note}</span>}
-                      {r.kind === 'note' && !r.companyId && <span className="text-amber-700">Pick a company to save this note</span>}
-                    </div>
-                  </li>
-                ))}
-              </ul>
-              {rows.length > 0 && (
-                <div className="flex items-center gap-3 text-xs">
-                  <button type="button" className="btn-primary text-xs" disabled={!selected.length || creating || needsCompany} onClick={createSelected}>
-                    {creating ? 'Creating…' : `Create selected in HubSpot (${selected.length})`}
-                  </button>
-                  <span className="text-neutral-400">Tasks and follow-ups are created as tasks assigned to you; notes are saved on the company record.</span>
+// Meetings found by the server's Drive sweep ("Notes by Gemini" docs), each
+// with its proposals waiting for review.
+function MeetingInbox({ companies, onCreated, onError }) {
+  const [data, setData] = useState(null);
+  const [open, setOpen] = useState(false);
+  const [openId, setOpenId] = useState(null);
+  const [sweeping, setSweeping] = useState(false);
+
+  const load = useCallback(async () => {
+    try { const r = await fetch('/api/meetings'); if (r.ok) setData(await r.json()); } catch { /* inbox is optional */ }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  async function sweepNow() {
+    setSweeping(true); onError('');
+    try {
+      const r = await fetch('/api/meetings/sweep', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      const body = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(body.error || `Request failed (${r.status})`);
+      setData(body);
+      if (body.last?.error) onError(body.last.error);
+    } catch (e) { onError(e.message); } finally { setSweeping(false); }
+  }
+
+  async function dismiss(fileId) {
+    try { await fetch(`/api/meetings/${fileId}/dismiss`, { method: 'POST' }); } catch { /* ignore */ }
+    setData((d) => ({ ...d, pending: d.pending.filter((m) => m.fileId !== fileId) }));
+    setOpenId(null);
+  }
+
+  if (!data) return null;
+  const pending = data.pending || [];
+  return (
+    <div className="bg-white border border-neutral-200 rounded-lg shadow-sm p-3 space-y-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <button type="button" className="flex items-center gap-2 text-sm font-semibold text-neutral-700" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+          <span className="text-xs text-neutral-400">{open ? '▼' : '▶'}</span> Meeting inbox
+          <span className={`text-xs font-normal px-1.5 rounded-full ${pending.length ? 'bg-primary-50 text-primary-700' : 'text-neutral-400'}`}>{pending.length}</span>
+        </button>
+        <span className="text-xs text-neutral-400">
+          {data.connected ? 'Swept automatically from your Meet notes folder' : 'Google Drive not connected yet — open /api/google/oauth/start once'}
+          {data.last?.at && ` · last sweep ${new Date(data.last.at).toLocaleTimeString()}`}
+        </span>
+        {data.connected && <button type="button" className="ml-auto text-xs px-2 py-1 rounded border border-neutral-300 hover:bg-neutral-100 disabled:opacity-50" disabled={sweeping || data.running} onClick={async () => { await sweepNow(); }}>{sweeping || data.running ? 'Sweeping…' : 'Sweep now'}</button>}
+      </div>
+      {open && (
+        <div className="space-y-2">
+          {pending.length === 0 && <p className="text-sm text-neutral-500">No meetings waiting for review.</p>}
+          {pending.map((m) => (
+            <div key={m.fileId} className="border border-neutral-100 rounded p-2">
+              <button type="button" className="w-full flex items-center gap-2 text-left text-sm" onClick={() => setOpenId(openId === m.fileId ? null : m.fileId)}>
+                <span className="text-xs text-neutral-400">{openId === m.fileId ? '▼' : '▶'}</span>
+                <span className="flex-1 min-w-0 truncate text-neutral-900">{m.title.replace(/\s*-\s*Notes by Gemini\s*$/i, '')}</span>
+                <span className="text-xs text-neutral-400 shrink-0">{m.analysis.tasks.length} tasks · {m.analysis.waitingOn.length} follow-ups · {m.analysis.notes.length} notes</span>
+              </button>
+              {openId === m.fileId && (
+                <div className="mt-2">
+                  {m.url && <a href={m.url} target="_blank" rel="noreferrer" className="text-xs text-primary-600 hover:underline">Open the notes doc</a>}
+                  <ProposalReview analysis={m.analysis} companies={companies} onCreated={onCreated} onError={onError} onDone={() => dismiss(m.fileId)} />
                 </div>
               )}
             </div>
-          )}
+          ))}
         </div>
       )}
     </div>
@@ -737,6 +812,8 @@ export default function Tasks() {
       {loading && tasks.length === 0 && <div className="text-sm text-neutral-500">Pulling tasks from HubSpot (about 5 seconds)…</div>}
 
       <AiAssistant tasks={visible} onSetHigh={setHigh} onComplete={completeIds} onError={setError} />
+
+      <MeetingInbox companies={companies} onError={setError} onCreated={handleCreated} />
 
       <MeetingAssistant companies={companies} onError={setError} onCreated={handleCreated} />
 
