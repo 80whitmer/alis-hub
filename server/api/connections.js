@@ -52,7 +52,7 @@ router.get('/', (req, res) => {
         })),
       },
       gmail: { last: gmail.status().last, running: gmail.status().running, stored: gmailStored() },
-      jira: { last: jira.status().last, running: jira.status().running, site: jira.status().site, projects: jira.status().projects, stored: jiraStored() },
+      jira: { last: jira.status().last, running: jira.status().running, site: jira.status().site, projects: jira.status().projects, projectLinks: jira.status().projectLinks, stored: jiraStored() },
       ai: { windowDays: days, ...usage },
     });
   } catch (err) { res.status(500).json({ error: err.message }); }

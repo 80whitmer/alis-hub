@@ -43,9 +43,12 @@ function requestOnce(method, path, body) {
 
 async function hs(method, path, body, attempt = 1) {
   const res = await requestOnce(method, path, body);
-  if (res.status === 429 && attempt < 5) {
+  // HubSpot's burst limit is 190 calls per rolling 10s per app, shared with every other
+  // job and page using the token, so a 429 usually clears within ~10s: wait it out
+  // (up to ~1 minute) rather than failing the Tasks page.
+  if (res.status === 429 && attempt < 8) {
     const ra = Number(res.headers?.['retry-after']);
-    await sleep(Number.isFinite(ra) && ra > 0 ? ra * 1000 : 1000 * 2 ** (attempt - 1));
+    await sleep((Number.isFinite(ra) && ra > 0 ? ra * 1000 : Math.min(10000, 1000 * 2 ** (attempt - 1))) + Math.random() * 500);
     return hs(method, path, body, attempt + 1);
   }
   return res;

@@ -50,13 +50,20 @@ export function ConnectionList() {
 }
 
 function Card({ title, right, children }) {
+  // Collapsed state is remembered per card so the page opens the way it was left.
+  const storeKey = `connections-card:${String(title).split(',')[0]}`;
+  const [open, setOpen] = useState(() => { try { return localStorage.getItem(storeKey) !== 'closed'; } catch { return true; } });
+  const toggle = () => setOpen((o) => { const n = !o; try { localStorage.setItem(storeKey, n ? 'open' : 'closed'); } catch {} return n; });
   return (
     <section className="bg-white border border-neutral-200 rounded-lg shadow-sm p-4 flex flex-col gap-3">
       <div className="flex items-center gap-2">
-        <h2 className="text-sm font-semibold text-neutral-800">{title}</h2>
+        <button type="button" onClick={toggle} aria-expanded={open} className="flex items-center gap-2 text-left">
+          <span className={`text-neutral-400 text-xs transition-transform ${open ? 'rotate-90' : ''}`} aria-hidden>▶</span>
+          <h2 className="text-sm font-semibold text-neutral-800">{title}</h2>
+        </button>
         <div className="ml-auto flex items-center gap-2">{right}</div>
       </div>
-      {children}
+      {open && children}
     </section>
   );
 }
@@ -164,8 +171,10 @@ function JiraSearch({ jira }) {
           <ul className="divide-y divide-neutral-100 border border-neutral-100 rounded">
             {res.issues.map((i) => (
               <li key={i.key} className="flex items-baseline gap-2 px-2 py-1.5 text-sm">
-                <a href={i.url} target="_blank" rel="noreferrer" className="font-medium text-primary-600 hover:underline shrink-0">{i.key}</a>
-                <span className="truncate">{i.summary}</span>
+                <a href={i.url} target="_blank" rel="noreferrer" className="flex items-baseline gap-2 min-w-0 text-primary-600 hover:underline">
+                  <span className="font-medium shrink-0">{i.key}</span>
+                  <span className="truncate">{i.summary}</span>
+                </a>
                 {i.assignee && <span className="text-xs text-neutral-400 shrink-0">{i.assignee}</span>}
                 {!i.companyId && i.host && <span className="text-xs text-amber-700 shrink-0" title="ALIS subdomain not mapped to an account">unmapped</span>}
                 <span className={`ml-auto shrink-0 text-xs px-1.5 py-0.5 rounded border ${statusTone(i.statusCategory)}`}>{i.status}</span>
@@ -278,7 +287,7 @@ export default function ConnectionsOverview({ onManage }) {
         </div>
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-2">
+      <div className="flex flex-col gap-4">
         <MeetingCard sweep={data.sweep} reload={reload} />
         <JiraCard jira={data.jira} reload={reload} />
         <GmailCard gmail={data.gmail} reload={reload} />

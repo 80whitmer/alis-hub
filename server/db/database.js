@@ -1147,7 +1147,17 @@ function saveToDisk() {
   // Atomic: write a temp file then rename, so a reader never sees a partial file.
   const tmp = `${DB_PATH}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, buf);
-  fs.renameSync(tmp, DB_PATH);
+  // Windows refuses to rename over a file another program (antivirus, sync tool,
+  // a second server) has open: retry briefly, then fall back to a plain overwrite
+  // of the finished temp file rather than failing the save.
+  for (let attempt = 0; ; attempt++) {
+    try { fs.renameSync(tmp, DB_PATH); return; } catch (e) {
+      if (!['EPERM', 'EBUSY', 'EACCES'].includes(e.code)) { try { fs.unlinkSync(tmp); } catch {} throw e; }
+      if (attempt >= 6) break;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25 * (attempt + 1));
+    }
+  }
+  try { fs.copyFileSync(tmp, DB_PATH); } finally { try { fs.unlinkSync(tmp); } catch {} }
 }
 
 function queryAll(sql, params = []) {
