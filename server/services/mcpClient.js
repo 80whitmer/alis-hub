@@ -39,13 +39,15 @@ function createMcpConnection({ label, url, storeName, redirectPath, redirectEnv,
       saveTokens: (tokens) => writeStore({ tokens }),
       saveCodeVerifier: (codeVerifier) => writeStore({ codeVerifier }),
       codeVerifier: () => readStore().codeVerifier,
+      // OAuth `state`: the SDK only sends one if the provider supplies it, and servers
+      // (Read AI) reject a missing/short value as invalid_state. 32 hex chars of entropy.
+      state: () => require('crypto').randomBytes(16).toString('hex'),
       redirectToAuthorization: (u) => { provider.authUrl = u.toString(); },
     };
     return provider;
   }
 
   const isConnected = () => !!readStore().tokens?.access_token;
-  let pending = null; // transport waiting for the OAuth callback
 
   /** Returns the authorize URL to send the browser to (starts a fresh sign-in), or null if already signed in. */
   async function startAuth() {
@@ -59,15 +61,19 @@ function createMcpConnection({ label, url, storeName, redirectPath, redirectEnv,
     } catch (e) {
       if (!(e instanceof UnauthorizedError) && !provider.authUrl) throw e;
       if (!provider.authUrl) throw new Error(`${label} did not return a sign-in URL`);
-      pending = transport;
       return provider.authUrl;
     }
   }
 
+  /**
+   * Exchanges the callback code for tokens. Deliberately stateless: the PKCE verifier and
+   * registered client live in the token file, so a fresh transport can finish a sign-in that
+   * was started before a dev-server restart (nodemon restarts on any file change).
+   */
   async function finishAuth(code) {
-    if (!pending) throw new Error(`No ${label} sign-in in progress — start again from the connect link`);
-    const t = pending; pending = null;
-    await t.finishAuth(code);
+    if (!readStore().codeVerifier) throw new Error(`No ${label} sign-in in progress — start again from the connect link`);
+    const transport = new StreamableHTTPClientTransport(new URL(url), { authProvider: makeProvider() });
+    await transport.finishAuth(code);
   }
 
   async function withClient(fn) {
