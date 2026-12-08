@@ -581,6 +581,46 @@ async function initDb() {
     );
   `);
 
+  // Phase 0/1 of the AI-connectivity work (docs/ai-connectivity-review.md).
+  // account_signals: one row per dated fact about an account from any source
+  // (meetings now; Jira/Gmail later). Only already-redacted, allow-listed
+  // text goes in — this table is the ONLY thing the AI layer reads about
+  // "what has happened lately". source_ref is unique so sweeps are idempotent.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS account_signals (
+      id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+      hubspot_company_id TEXT NOT NULL,
+      source             TEXT NOT NULL,
+      kind               TEXT NOT NULL,
+      occurred_at        TEXT NOT NULL,
+      title              TEXT,
+      detail_json        TEXT,
+      url                TEXT,
+      source_ref         TEXT NOT NULL UNIQUE,
+      created_at         TEXT DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_account_signals_company ON account_signals (hubspot_company_id, occurred_at);
+    CREATE TABLE IF NOT EXISTS company_domains (
+      domain             TEXT NOT NULL,
+      hubspot_company_id TEXT NOT NULL,
+      source             TEXT NOT NULL,
+      created_at         TEXT DEFAULT (datetime('now')),
+      PRIMARY KEY (domain, hubspot_company_id)
+    );
+    CREATE TABLE IF NOT EXISTS ai_calls (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      at            TEXT NOT NULL,
+      feature       TEXT NOT NULL,
+      model         TEXT,
+      ok            INTEGER NOT NULL,
+      ms            INTEGER,
+      prompt_tokens INTEGER,
+      output_tokens INTEGER,
+      error         TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_ai_calls_at ON ai_calls (at);
+  `);
+
   // 2026) — this app has no calendar API integration (no OAuth flow for
   // any provider exists anywhere in the codebase; HubSpot's own
   // private-app token is a static-token pattern, not something a
@@ -1106,6 +1146,55 @@ function listPendingMeetingSweeps() {
 /** Titles of swept meetings on a date (used to avoid proposing the same meeting from two sources). */
 function listMeetingSweepTitlesOnDate(date) {
   return queryAll("SELECT title FROM meeting_sweeps WHERE meeting_date = ? AND file_id NOT LIKE 'readai-%'", [date]).map((r) => String(r.title || ''));
+}
+
+/** Every sweep row that kept an analysis (pending or already reviewed) — used to backfill account_signals. */
+function listAnalyzedMeetingSweeps() {
+  return queryAll("SELECT file_id, title, meeting_date, file_url, analysis_json FROM meeting_sweeps WHERE analysis_json IS NOT NULL")
+    .map((r) => ({ fileId: r.file_id, title: r.title, meetingDate: r.meeting_date, url: r.file_url, analysis: JSON.parse(r.analysis_json) }));
+}
+
+function upsertAccountSignal({ companyId, source, kind, occurredAt, title, detail, url, sourceRef }) {
+  run(
+    `INSERT OR REPLACE INTO account_signals (hubspot_company_id, source, kind, occurred_at, title, detail_json, url, source_ref) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [String(companyId), source, kind, occurredAt, title || null, detail ? JSON.stringify(detail) : null, url || null, sourceRef]
+  );
+}
+
+function listAccountSignals(companyId, { sinceIso = null, limit = 100 } = {}) {
+  return queryAll(
+    `SELECT * FROM account_signals WHERE hubspot_company_id = ? ${sinceIso ? 'AND occurred_at >= ?' : ''} ORDER BY occurred_at DESC, id DESC LIMIT ?`,
+    sinceIso ? [String(companyId), sinceIso, limit] : [String(companyId), limit]
+  ).map((r) => ({ id: r.id, companyId: r.hubspot_company_id, source: r.source, kind: r.kind, occurredAt: r.occurred_at, title: r.title, detail: r.detail_json ? JSON.parse(r.detail_json) : null, url: r.url, sourceRef: r.source_ref }));
+}
+
+function addCompanyDomain(domain, companyId, source) {
+  run('INSERT OR IGNORE INTO company_domains (domain, hubspot_company_id, source) VALUES (?, ?, ?)', [domain, String(companyId), source]);
+}
+
+function listCompanyDomains() {
+  return queryAll('SELECT domain, hubspot_company_id FROM company_domains');
+}
+
+/** Distinct (company, email) pairs from the cached HubSpot key contacts. */
+function listKeyContactEmails() {
+  return queryAll("SELECT hubspot_company_id, email FROM key_contacts WHERE email IS NOT NULL AND email != ''");
+}
+
+function recordAiCall({ feature, model, ok, ms, promptTokens, outputTokens, error }) {
+  run(
+    'INSERT INTO ai_calls (at, feature, model, ok, ms, prompt_tokens, output_tokens, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    [new Date().toISOString(), feature || 'unknown', model || null, ok ? 1 : 0, ms ?? null, promptTokens ?? null, outputTokens ?? null, error ? String(error).slice(0, 300) : null]
+  );
+}
+
+/** Per-feature totals since `sinceIso`, plus the latest failure. */
+function summarizeAiCalls(sinceIso) {
+  const byFeature = queryAll(
+    `SELECT feature, COUNT(*) AS calls, SUM(CASE WHEN ok = 1 THEN 0 ELSE 1 END) AS failures, COALESCE(SUM(prompt_tokens),0) AS prompt_tokens, COALESCE(SUM(output_tokens),0) AS output_tokens, CAST(AVG(ms) AS INTEGER) AS avg_ms, MAX(at) AS last_at
+     FROM ai_calls WHERE at >= ? GROUP BY feature ORDER BY calls DESC`, [sinceIso]);
+  const lastError = queryOne('SELECT at, feature, error FROM ai_calls WHERE ok = 0 ORDER BY id DESC LIMIT 1');
+  return { byFeature, lastError };
 }
 
 function setMeetingSweepStatus(fileId, status) {
@@ -2320,6 +2409,7 @@ function getTeamAmSnapshot(hubspotCompanyId) {
 }
 
 module.exports = {
+  listAnalyzedMeetingSweeps, upsertAccountSignal, listAccountSignals, addCompanyDomain, listCompanyDomains, listKeyContactEmails, recordAiCall, summarizeAiCalls,
   getMeetingSweep, addMeetingSweep, listPendingMeetingSweeps, setMeetingSweepStatus, listMeetingSweepTitlesOnDate,
   initDb, getDb, createJob, getJob, listJobs, setJobStatus, setItemStatus,
   deleteJob, cancelJob, pauseJob, resumeJob, addGLSyncDetail, getGLSyncDetails,

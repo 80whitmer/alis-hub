@@ -29,7 +29,7 @@ async function analyzeMeeting({ transcript, meetingDate, companyNames, truncate 
   const names = (Array.isArray(companyNames) ? companyNames : []).map((n) => String(n).slice(0, 100)).slice(0, 300);
   const date = /^\d{4}-\d{2}-\d{2}$/.test(meetingDate || '') ? meetingDate : new Date().toISOString().slice(0, 10);
 
-  const out = await generateJson({
+  const out = await generateJson({ feature: 'meeting-to-tasks',
     system: SYSTEM,
     prompt: `Meeting date: ${date}\n\nMy companies (use these exact names):\n${JSON.stringify(names)}\n\nTranscript / notes:\n"""\n${text}\n"""\n\nReturn: a 1-2 sentence summary; "tasks" = things I committed to do; "waitingOn" = things other people committed to that I should follow up on (give a follow-up task title for each and a sensible follow-up date); "blockers" = problems or obstacles raised; "notes" = up to 3 notes worth saving on a company record (decisions, context, sentiment) with the company they belong to.`,
     schema: obj({

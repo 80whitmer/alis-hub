@@ -1,4 +1,5 @@
 const { generateJson } = require('./gemini');
+const { getSignalCounts } = require('../accountSignals');
 
 /**
  * Churn & upsell signals across the portfolio. Read-only: scores each
@@ -16,6 +17,7 @@ CHURN RISK (higher = more likely to cancel/downgrade within ~12 months). Weigh:
 - Health trend: health score falling over the last 90 days matters more than a steady low score.
 - Financial strain: large aging balance, DSO > 60 days.
 - Commercial signals: cancellation deals in history, no open or recent expansion deals on a mature account, last QBR with many flags.
+- Meetings (when "meetings" is present): no customer meeting in 90+ days on a mature account, or blockers raised recently, raise churn risk; a regular meeting cadence with no blockers is a mitigator. Absent means unknown, not zero.
 - Occupancy: low or falling occupancy is a risk for the client's own viability.
 Mitigators: steady/rising health, resolved tickets (closed >= opened), recent won deals.
 
@@ -72,6 +74,7 @@ function accountFacts(a, history) {
     },
     money: { agingBalanceUsd: usd(a.aging_total_cents), dsoDays: a.dsoDays ?? null },
     occupancyPct: a.occupancy_pct ?? null,
+    meetings: getSignalCounts(String(a.hubspot_company_id)),
     deals: {
       open: deals.filter((d) => d.isOpen).length,
       openArrUsd: usd(a.open_deal_value_cents),
@@ -101,7 +104,7 @@ async function scorePortfolio(accounts, historyById) {
   const BATCH = 35;
   for (let i = 0; i < facts.length; i += BATCH) {
     const batch = facts.slice(i, i + BATCH).map(({ _year, ...f }) => f);
-    const out = await generateJson({
+    const out = await generateJson({ feature: 'portfolio-churn-upsell',
       system: SYSTEM,
       prompt: `Score these ${batch.length} accounts. Return one entry per account id. "explanation" is 1-2 sentences naming the specific facts behind the scores; "drivers" are up to 3 short phrases.\n\nAccounts:\n${JSON.stringify(batch)}`,
       schema: {

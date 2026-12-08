@@ -4,6 +4,7 @@ const { analyzeMeeting } = require('./ai/meetingAi');
 const { getMyCompanies } = require('./hubspotTasks');
 const { getMeetingSweep, addMeetingSweep, listPendingMeetingSweeps, setMeetingSweepStatus, listMeetingSweepTitlesOnDate } = require('../db/database');
 const readAi = require('./readAi');
+const accountSignals = require('./accountSignals');
 
 /**
  * Sweeps one Google Drive folder (Google Meet's output: a subfolder per
@@ -80,6 +81,11 @@ function driveHint(err) {
 
 const norm = (t) => String(t || '').toLowerCase().replace(/\([^)]*\)/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 
+/** Timeline/AI signals are a bonus: a failure here must never lose the proposals. */
+async function saveSignals(args) {
+  try { await accountSignals.recordMeetingSignals(args); } catch (e) { console.warn('[meetingSweep] signals skipped:', e.message); }
+}
+
 async function sweepDrive(result, lookbackDays) {
   const drive = google.drive({ version: 'v3', auth: getAuthorizedClient() });
   const since = new Date(Date.now() - lookbackDays * 86400000).toISOString();
@@ -93,6 +99,7 @@ async function sweepDrive(result, lookbackDays) {
       const meetingDate = meetingDateOf(d);
       const analysis = await analyzeMeeting({ transcript: text, meetingDate, companyNames, truncate: true });
       const actionable = analysis.tasks.length + analysis.waitingOn.length + analysis.notes.length > 0;
+      await saveSignals({ fileId: d.id, title: d.name, meetingDate, url: d.url, analysis, attendeeText: text.slice(0, 4000), source: 'drive' });
       addMeetingSweep({ fileId: d.id, title: d.name, meetingDate, fileUrl: d.url, status: actionable ? 'pending' : 'empty', analysis: actionable ? analysis : null });
       if (actionable) result.added++;
     } catch (e) {
@@ -116,9 +123,12 @@ async function sweepReadAi(result, lookbackDays) {
     try {
       const mine = norm(m.title);
       if (mine && listMeetingSweepTitlesOnDate(meetingDate).some((t) => norm(t).includes(mine))) { addMeetingSweep({ ...row, status: 'empty' }); continue; }
-      const { text } = await readAi.getMeetingTranscript(m.id);
+      const { text, meeting } = await readAi.getMeetingTranscript(m.id);
       const analysis = await analyzeMeeting({ transcript: text, meetingDate, companyNames, truncate: true });
       const actionable = analysis.tasks.length + analysis.waitingOn.length + analysis.notes.length > 0;
+      // Attendee emails come from the meeting's metadata (never the transcript body).
+      const { transcript: _t, ...meta } = meeting || {};
+      await saveSignals({ fileId: key(m), title: row.title, meetingDate, url: row.fileUrl, analysis, attendeeText: JSON.stringify({ ...m, ...meta }), source: 'readai' });
       addMeetingSweep({ ...row, status: actionable ? 'pending' : 'empty', analysis: actionable ? analysis : null });
       if (actionable) result.added++;
     } catch (e) {
@@ -133,6 +143,7 @@ async function sweep({ lookbackDays = DEFAULT_LOOKBACK_DAYS } = {}) {
   running = true;
   const result = { at: new Date().toISOString(), scanned: 0, added: 0, error: null };
   try {
+    await accountSignals.backfillFromSweeps().catch(() => {});
     if (!loadTokens() && !readAi.isConnected()) throw new Error('No meeting source connected — open /api/google/oauth/start (Drive) and/or /api/readai/oauth/start (Read AI) once.');
     if (loadTokens()) {
       try { await sweepDrive(result, lookbackDays); } catch (e) { result.error = driveHint(e); console.warn('[meetingSweep] Drive sweep failed:', e.message); }

@@ -7,6 +7,7 @@ import {
 import Drawer from '../components/Drawer';
 import TasksReport from '../components/TasksReport';
 import AiAccountPanel from '../components/AiAccountPanel';
+import AccountTimeline from '../components/AccountTimeline';
 import ChurnUpsellSection from '../components/ChurnUpsellSection';
 import PortfolioTriageSection from '../components/PortfolioTriageSection';
 import BackToTopButton from '../components/BackToTopButton';
@@ -3124,6 +3125,8 @@ function AccountDrawer({ account, onClose, companyHosts, onUpdated }) {
       </div>
 
       <AiAccountPanel account={account} />
+
+      <AccountTimeline account={account} />
 
       <AlisHostEditor account={account} companyHosts={companyHosts} onUpdated={onUpdated} />
       <RecurringCallEditor account={account} onUpdated={onUpdated} />

@@ -25,7 +25,7 @@ async function callOnce(model, body, key) {
 }
 
 /** Returns the parsed JSON object the model produced for `schema`. Throws an Error with a statusCode on failure. */
-async function generateJson({ system, prompt, schema, temperature = 0.2 }) {
+async function generateJson({ system, prompt, schema, temperature = 0.2, feature = 'unknown' }) {
   const key = (process.env.GEMINI_API_KEY || '').trim();
   if (!key) throw Object.assign(new Error('GEMINI_API_KEY is not set in server/.env'), { statusCode: 503 });
 
@@ -37,21 +37,26 @@ async function generateJson({ system, prompt, schema, temperature = 0.2 }) {
   const primary = process.env.GEMINI_MODEL || DEFAULT_MODEL;
   const fallback = process.env.GEMINI_FALLBACK_MODEL || DEFAULT_FALLBACK;
 
-  let last;
+  let last; let usedModel = primary;
+  const t0 = Date.now();
   for (const [model, delay] of [[primary, 0], [primary, 1500], [fallback, 0]]) {
     if (delay) await sleep(delay);
+    usedModel = model;
     try { last = await callOnce(model, body, key); }
     catch (e) { last = { status: 0, data: { error: { message: e.message } } }; }
     if (last.status === 200) break;
     if (![0, 429, 503].includes(last.status)) break; // auth/validation errors won't improve on retry
   }
+  const usage = last.data?.usageMetadata || {};
+  const log = (ok, error) => { try { require('../../db/database').recordAiCall({ feature, model: usedModel, ok, ms: Date.now() - t0, promptTokens: usage.promptTokenCount, outputTokens: usage.candidatesTokenCount, error }); } catch { /* logging must never break a call */ } };
   if (last.status !== 200) {
     const msg = last.data?.error?.message || 'unknown error';
+    log(false, `${last.status || 'network'}: ${msg}`);
     throw Object.assign(new Error(`Gemini request failed (${last.status || 'network'}): ${msg}`), { statusCode: 502 });
   }
   const text = (last.data.candidates?.[0]?.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || '').join('');
-  try { return JSON.parse(text); }
-  catch { throw Object.assign(new Error('Gemini returned a response that was not valid JSON'), { statusCode: 502 }); }
+  try { const parsed = JSON.parse(text); log(true); return parsed; }
+  catch { log(false, 'invalid JSON'); throw Object.assign(new Error('Gemini returned a response that was not valid JSON'), { statusCode: 502 }); }
 }
 
 module.exports = { generateJson };

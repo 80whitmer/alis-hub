@@ -81,6 +81,7 @@ app.use('/api/tasks', tasksRouter);
 app.use('/api/ai', aiRouter);
 app.use('/api/meetings', meetingsRouter);
 app.use('/api/readai', require('./api/readai'));
+app.use('/api/connections', require('./api/connections'));
 app.get('/api/health', (_, res) => res.json({ ok: true, ts: Date.now() }));
 
 // Error handler middleware — must be last

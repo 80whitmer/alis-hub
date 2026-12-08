@@ -49,7 +49,7 @@ async function analyzeTasks(mode, rawTasks) {
   const list = JSON.stringify(sent);
 
   if (mode === 'prioritize') {
-    const out = await generateJson({
+    const out = await generateJson({ feature: 'tasks-prioritize',
       system: SYSTEM,
       prompt: `Today is ${today}. Pick the 10 tasks I should focus on today, most important first, weighing high priority, due date (overdue-but-recent beats ancient overdue), and customer impact implied by the title. Also give a 1-2 sentence overview of the day.\n\nTasks:\n${list}`,
       schema: {
@@ -64,7 +64,7 @@ async function analyzeTasks(mode, rawTasks) {
     return { mode, analyzed: sent.length, overview: out.overview || '', ranked: (out.ranked || []).filter((r) => known.has(String(r.id))).slice(0, 10) };
   }
 
-  const out = await generateJson({
+  const out = await generateJson({ feature: 'tasks-cleanup',
     system: SYSTEM,
     prompt: `Today is ${today}. Review these open tasks for cleanup. Find: (a) "duplicate" groups — tasks that are the same work (list every id in the group); (b) "stale" tasks — very old overdue items that are probably done or no longer relevant (e.g. one-time events long past); (c) "vague" tasks — titles too unclear to act on. Only flag tasks you are reasonably confident about; it is fine to return few or none. A task may appear in only one group.\n\nTasks:\n${list}`,
     schema: {

@@ -42,7 +42,7 @@ function collect(accounts) {
 
 async function triageBatch(batch) {
   const slim = batch.map(({ id, company, tier, health, subject, category, stage, daysOpen, nextStep }) => ({ id, company, tier, health, subject, category, stage, daysOpen, nextStep }));
-  const out = await generateJson({
+  const out = await generateJson({ feature: 'portfolio-ticket-triage',
     system: SYSTEM,
     prompt: `Triage every ticket below. Return one entry per ticket id, with a one-sentence reason, whether it needs escalation, a concrete next step, and a better category label if the current one looks wrong (else repeat it).\n\nTickets:\n${JSON.stringify(slim)}`,
     schema: {
