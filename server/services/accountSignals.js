@@ -126,6 +126,31 @@ function jiraFacts(companyId) {
   };
 }
 
+const AWAITING_MY_REPLY_MIN_DAYS = 2;
+const AWAITING_THEIR_REPLY_MIN_DAYS = 7;
+const STALE_THREAD_DAYS = 45; // an unanswered thread older than this is treated as closed, not waiting
+
+/**
+ * Email correspondence stats for one account from stored Gmail metadata, or null
+ * when the account has not been swept (unknown is not the same as silent).
+ * Numbers only: no subjects, addresses or text ever leave through here.
+ */
+function correspondenceStats(companyId) {
+  if (!companyId || !db.getEmailCompanySwept(companyId)) return null;
+  const threads = db.listEmailThreads({ companyId, limit: 500 });
+  const latest = (field) => threads.map((t) => t[field]).filter(Boolean).sort().pop() || null;
+  const lastIn = latest('lastInboundAt');
+  const lastOut = latest('lastOutboundAt');
+  const open = (t, dir, min) => t.lastDirection === dir && daysSince(t.lastAt) >= min && daysSince(t.lastAt) <= STALE_THREAD_DAYS;
+  return {
+    threadsLast90d: threads.filter((t) => daysSince(t.lastAt) <= 90).length,
+    lastClientEmailDaysAgo: daysSince(lastIn),
+    lastEmailFromMeDaysAgo: daysSince(lastOut),
+    awaitingMyReply: threads.filter((t) => open(t, 'in', AWAITING_MY_REPLY_MIN_DAYS)).length,
+    awaitingTheirReply: threads.filter((t) => open(t, 'out', AWAITING_THEIR_REPLY_MIN_DAYS)).length,
+  };
+}
+
 /**
  * Allow-listed facts for the AI layer, or null when nothing is known. Meeting
  * summaries are Gemini's own redacted summaries, never transcripts.
@@ -135,7 +160,8 @@ function getSignalFacts(companyId) {
   const since = new Date(Date.now() - FACT_WINDOW_DAYS * dayMs).toISOString().slice(0, 10);
   const meetings = db.listAccountSignals(companyId, { sinceIso: since, limit: 20 }).filter((s) => s.kind === 'meeting');
   const engineeringRequests = jiraFacts(companyId);
-  if (!meetings.length && !engineeringRequests) return null;
+  const correspondence = correspondenceStats(companyId);
+  if (!meetings.length && !engineeringRequests && !correspondence) return null;
   const out = {};
   if (meetings.length) {
     const blockerCutoff = Date.now() - RECENT_BLOCKER_DAYS * dayMs;
@@ -148,6 +174,7 @@ function getSignalFacts(companyId) {
     });
   }
   if (engineeringRequests) out.engineeringRequests = engineeringRequests;
+  if (correspondence) out.correspondence = correspondence;
   return out;
 }
 
@@ -156,10 +183,12 @@ function getSignalCounts(companyId) {
   const f = getSignalFacts(companyId);
   if (!f) return null;
   const eng = f.engineeringRequests;
+  const mail = f.correspondence;
   return {
     ...(f.lastMeetingDaysAgo != null ? { lastMeetingDaysAgo: f.lastMeetingDaysAgo, meetingsLast90d: f.meetingsLast90d, blockersRaisedLast60d: f.blockersRaisedLast60d.length } : {}),
     ...(eng ? { openEngineeringRequests: eng.openCount, oldestOpenRequestDays: eng.open.reduce((m, i) => Math.max(m, i.daysOpen || 0), 0), unassignedOpenRequests: eng.open.filter((i) => i.unassigned).length } : {}),
+    ...(mail ? { emailThreadsLast90d: mail.threadsLast90d, lastClientEmailDaysAgo: mail.lastClientEmailDaysAgo, emailsAwaitingMyReply: mail.awaitingMyReply } : {}),
   };
 }
 
-module.exports = { externalDomains, resolveCompanies, recordMeetingSignals, backfillFromSweeps, timeline, getSignalFacts, getSignalCounts };
+module.exports = { correspondenceStats, OWN_DOMAINS, domainIndex, externalDomains, resolveCompanies, recordMeetingSignals, backfillFromSweeps, timeline, getSignalFacts, getSignalCounts };

@@ -83,6 +83,7 @@ app.use('/api/meetings', meetingsRouter);
 app.use('/api/readai', require('./api/readai'));
 app.use('/api/connections', require('./api/connections'));
 app.use('/api/atlassian', require('./api/atlassian'));
+app.use('/api/gmail', require('./api/gmail'));
 app.get('/api/health', (_, res) => res.json({ ok: true, ts: Date.now() }));
 
 // Error handler middleware — must be last
@@ -96,6 +97,7 @@ initDb().then(() => {
     console.log(`\n🚀  alis-hub server running at http://localhost:${PORT}\n`);
     startBackgroundSweep();
     require('./services/jira').startBackgroundSweep();
+    require('./services/gmail').startBackgroundSweep();
   });
 }).catch(err => {
   console.error('Failed to initialize DB:', err);

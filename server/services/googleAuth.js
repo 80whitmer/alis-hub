@@ -17,6 +17,10 @@ const { google } = require('googleapis');
 const SCOPES = [
   'https://www.googleapis.com/auth/calendar.readonly',
   'https://www.googleapis.com/auth/drive.readonly',
+  // Gmail (Phase 3): read-only, and the sweep only ever requests format=metadata
+  // (headers and dates, never message bodies). Tokens granted before this lack
+  // the scope; re-run /api/google/oauth/start once.
+  'https://www.googleapis.com/auth/gmail.readonly',
 ];
 
 const TOKEN_DIR = path.join(__dirname, '..', 'auth');
@@ -87,7 +91,15 @@ function getAuthorizedClient() {
   return client;
 }
 
+/** Scopes the stored token was actually granted (empty when not connected). */
+function grantedScopes() {
+  const t = loadTokens();
+  return t && t.scope ? String(t.scope).split(/\s+/).filter(Boolean) : [];
+}
+
 module.exports = {
+  grantedScopes,
+  SCOPES,
   getAuthUrl,
   exchangeCodeForTokens,
   getAuthorizedClient,

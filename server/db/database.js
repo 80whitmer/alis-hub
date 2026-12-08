@@ -637,6 +637,26 @@ async function initDb() {
     );
     CREATE INDEX IF NOT EXISTS idx_jira_issues_company ON jira_issues (hubspot_company_id);
     CREATE INDEX IF NOT EXISTS idx_jira_issues_host ON jira_issues (alis_host);
+    CREATE TABLE IF NOT EXISTS email_threads (
+      thread_id          TEXT NOT NULL,
+      hubspot_company_id TEXT NOT NULL,
+      subject            TEXT,
+      message_count      INTEGER,
+      first_at           TEXT,
+      last_at            TEXT,
+      last_direction     TEXT,
+      last_inbound_at    TEXT,
+      last_outbound_at   TEXT,
+      history_id         TEXT,
+      fetched_at         TEXT,
+      PRIMARY KEY (thread_id, hubspot_company_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_email_threads_company ON email_threads (hubspot_company_id, last_at);
+    CREATE TABLE IF NOT EXISTS email_sweep_companies (
+      hubspot_company_id TEXT PRIMARY KEY,
+      swept_at           TEXT NOT NULL,
+      domains            TEXT
+    );
   `);
 
   // 2026) — this app has no calendar API integration (no OAuth flow for
@@ -1222,6 +1242,38 @@ function listJiraIssues({ companyId = null, host = null, limit = 50 } = {}) {
   if (companyId) { where.push('hubspot_company_id = ?'); params.push(String(companyId)); }
   if (host) { where.push('alis_host = ?'); params.push(String(host).toLowerCase()); }
   return queryAll(`SELECT * FROM jira_issues ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY updated_at DESC LIMIT ?`, [...params, limit]).map(jiraRow);
+}
+
+// Gmail metadata (Phase 3). No message bodies are ever stored; the subject is kept
+// locally for display only and is never sent to an AI service.
+function upsertEmailThread(t) {
+  run(
+    `INSERT OR REPLACE INTO email_threads (thread_id, hubspot_company_id, subject, message_count, first_at, last_at, last_direction, last_inbound_at, last_outbound_at, history_id, fetched_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [t.threadId, String(t.companyId), t.subject, t.messageCount, t.firstAt, t.lastAt, t.lastDirection, t.lastInboundAt, t.lastOutboundAt, t.historyId, new Date().toISOString()]
+  );
+}
+
+/** Map<threadId, historyId> already stored for a company, so unchanged threads are skipped. */
+function getEmailThreadHistoryIds(companyId) {
+  return new Map(queryAll('SELECT thread_id, history_id FROM email_threads WHERE hubspot_company_id = ?', [String(companyId)]).map((r) => [r.thread_id, r.history_id]));
+}
+
+const emailRow = (r) => ({ threadId: r.thread_id, companyId: r.hubspot_company_id, subject: r.subject, messageCount: r.message_count, firstAt: r.first_at, lastAt: r.last_at, lastDirection: r.last_direction, lastInboundAt: r.last_inbound_at, lastOutboundAt: r.last_outbound_at });
+
+function listEmailThreads({ companyId = null, sinceIso = null, limit = 500 } = {}) {
+  const where = []; const params = [];
+  if (companyId) { where.push('hubspot_company_id = ?'); params.push(String(companyId)); }
+  if (sinceIso) { where.push('last_at >= ?'); params.push(sinceIso); }
+  return queryAll(`SELECT * FROM email_threads ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY last_at DESC LIMIT ?`, [...params, limit]).map(emailRow);
+}
+
+function markEmailCompanySwept(companyId, domains) {
+  run('INSERT OR REPLACE INTO email_sweep_companies (hubspot_company_id, swept_at, domains) VALUES (?, ?, ?)', [String(companyId), new Date().toISOString(), (domains || []).join(',')]);
+}
+
+function getEmailCompanySwept(companyId) {
+  return queryOne('SELECT swept_at FROM email_sweep_companies WHERE hubspot_company_id = ?', [String(companyId)]);
 }
 
 function recordAiCall({ feature, model, ok, ms, promptTokens, outputTokens, error }) {
@@ -2452,7 +2504,7 @@ function getTeamAmSnapshot(hubspotCompanyId) {
 }
 
 module.exports = {
-  getCompanyIdForHost, upsertJiraIssue, listJiraIssues, listAnalyzedMeetingSweeps, upsertAccountSignal, listAccountSignals, addCompanyDomain, listCompanyDomains, listKeyContactEmails, recordAiCall, summarizeAiCalls,
+  upsertEmailThread, getEmailThreadHistoryIds, listEmailThreads, markEmailCompanySwept, getEmailCompanySwept, getCompanyIdForHost, upsertJiraIssue, listJiraIssues, listAnalyzedMeetingSweeps, upsertAccountSignal, listAccountSignals, addCompanyDomain, listCompanyDomains, listKeyContactEmails, recordAiCall, summarizeAiCalls,
   getMeetingSweep, addMeetingSweep, listPendingMeetingSweeps, setMeetingSweepStatus, listMeetingSweepTitlesOnDate,
   initDb, getDb, createJob, getJob, listJobs, setJobStatus, setItemStatus,
   deleteJob, cancelJob, pauseJob, resumeJob, addGLSyncDetail, getGLSyncDetails,

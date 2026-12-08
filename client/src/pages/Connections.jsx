@@ -20,7 +20,7 @@ export default function Connections() {
 
   if (error) return <p className="text-sm text-red-700">{error}</p>;
   if (!data) return <p className="text-sm text-neutral-500">Loading…</p>;
-  const { connections, sweep, jira, ai } = data;
+  const { connections, sweep, jira, gmail, ai } = data;
 
   return (
     <div className="max-w-4xl">
@@ -51,6 +51,16 @@ export default function Connections() {
         {' '}{sweep.pending} meeting{sweep.pending === 1 ? '' : 's'} awaiting review on the Tasks tab.
         {sweep.last?.error && <span className="block text-red-700 mt-1">{sweep.last.error}</span>}
       </p>
+
+      {gmail?.last?.at && (
+        <>
+          <h2 className="text-sm font-semibold mb-2">Gmail sweep</h2>
+          <p className="text-sm text-neutral-600 mb-6">
+            Last run {new Date(gmail.last.at).toLocaleString()}: {gmail.last.companies} accounts checked, {gmail.last.threads} new or updated threads, {gmail.last.skipped} unchanged.
+            {gmail.last.error && <span className="block text-red-700 mt-1">{gmail.last.error}</span>}
+          </p>
+        </>
+      )}
 
       {jira?.last?.at && (
         <>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import EmailWaiting from '../components/EmailWaiting';
 import TasksReport from '../components/TasksReport';
 import BackToTopButton from '../components/BackToTopButton';
 import FloatingSectionNav from '../components/FloatingSectionNav';
@@ -798,6 +799,10 @@ export default function Tasks() {
 
       <div id="tasks-inbox" className="scroll-mt-4">
         <MeetingInbox companies={companies} onError={setError} onCreated={handleCreated} open={!collapsed.inbox} onToggle={() => toggleCollapsed('inbox')} />
+      </div>
+
+      <div id="tasks-email" className="scroll-mt-4">
+        <EmailWaiting onError={setError} onCreated={handleCreated} />
       </div>
 
       <div id="tasks-meeting" className="scroll-mt-4">

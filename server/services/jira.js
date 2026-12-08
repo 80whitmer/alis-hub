@@ -37,12 +37,14 @@ async function searchIssues(jql, fields = FIELDS) {
     let token = null;
     for (let page = 0; page < 20; page++) {
       const r = await conn.callJson(client, 'searchJiraIssuesUsingJql', { cloudId: SITE, jql, fields, maxResults: 100, ...(token ? { nextPageToken: token } : {}) });
-      const issues = r.issues || {};
+      // The server wraps results as { data: { issues: [...], nextPageToken, isLast } }.
+      const body = r.data || r;
+      const issues = body.issues || {};
       const nodes = Array.isArray(issues) ? issues : (issues.nodes || []);
       out.push(...nodes);
-      const info = issues.pageInfo || r.pageInfo || {};
-      token = info.endCursor || r.nextPageToken || null;
-      const more = info.hasNextPage ?? (r.isLast === false);
+      const info = issues.pageInfo || body.pageInfo || {};
+      token = body.nextPageToken || info.endCursor || null;
+      const more = body.isLast === false || info.hasNextPage === true;
       if (!more || !token || !nodes.length) break;
     }
     return out;
@@ -65,6 +67,16 @@ function hostFrom(value) {
   return m ? m[1].toLowerCase() : null;
 }
 
+/** Jira returns the category as key (new|indeterminate|done) or only its display name (To Do|In Progress|Done). */
+function categoryOf(status) {
+  const c = status?.statusCategory || {};
+  const key = String(c.key || '').toLowerCase();
+  if (['new', 'indeterminate', 'done'].includes(key)) return key;
+  const name = String(c.name || '').toLowerCase();
+  if (!name) return null;
+  return name === 'done' || name.includes('complete') ? 'done' : name === 'to do' ? 'new' : 'indeterminate';
+}
+
 const day = (d) => (d ? String(d).slice(0, 10) : null);
 
 function normalizeIssue(node) {
@@ -74,7 +86,7 @@ function normalizeIssue(node) {
     project: String(node.key || '').split('-')[0],
     summary: String(f.summary || '').slice(0, 300),
     status: f.status?.name || null,
-    statusCategory: f.status?.statusCategory?.key || null, // new | indeterminate | done
+    statusCategory: categoryOf(f.status), // new | indeterminate | done
     assignee: f.assignee?.displayName || null,
     requestType: text(customValue(f, FIELD_REQUEST)),
     host: hostFrom(text(customValue(f, FIELD_HOST))),

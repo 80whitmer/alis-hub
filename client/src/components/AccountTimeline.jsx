@@ -11,27 +11,52 @@ export default function AccountTimeline({ account }) {
   const id = account?.hubspot_company_id;
   const [signals, setSignals] = useState(null);
   const [open, setOpen] = useState(false);
+  const [mail, setMail] = useState(null);
 
   useEffect(() => {
     let cancelled = false;
-    setSignals(null);
+    setSignals(null); setMail(null);
     if (!id) return undefined;
     fetch(`/api/connections/signals/${id}`)
       .then((r) => (r.ok ? r.json() : { signals: [] }))
       .then((d) => { if (!cancelled) setSignals(d.signals || []); })
       .catch(() => { if (!cancelled) setSignals([]); });
+    fetch(`/api/gmail/company/${id}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (!cancelled) setMail(d); })
+      .catch(() => { if (!cancelled) setMail(null); });
     return () => { cancelled = true; };
   }, [id]);
 
   if (!id || signals == null) return null;
+  const ago = (d) => (d == null ? 'never' : d === 0 ? 'today' : `${d}d ago`);
   const shown = open ? signals : signals.slice(0, 3);
 
   return (
     <section className="mb-4 border border-neutral-200 rounded-lg bg-white p-3" aria-label="Account timeline">
       <div className="flex items-center gap-2 mb-2">
         <h3 className="text-xs font-semibold text-neutral-500 uppercase tracking-wide">Timeline</h3>
-        <span className="text-xs text-neutral-400">meetings and Jira requests matched to this account</span>
+        <span className="text-xs text-neutral-400">meetings, Jira requests and email activity matched to this account</span>
       </div>
+      {mail?.stats && (
+        <div className="mb-2 text-xs text-neutral-600 bg-neutral-50 border border-neutral-200 rounded px-2 py-1.5" aria-label="Email correspondence">
+          <span className="font-semibold text-neutral-500 uppercase tracking-wide mr-2">Email</span>
+          client last wrote {ago(mail.stats.lastClientEmailDaysAgo)} · you last wrote {ago(mail.stats.lastEmailFromMeDaysAgo)} · {mail.stats.threadsLast90d} thread{mail.stats.threadsLast90d === 1 ? '' : 's'} in 90d
+          {mail.stats.awaitingMyReply > 0 && <span className="text-red-700 ml-2">{mail.stats.awaitingMyReply} awaiting your reply</span>}
+          {mail.stats.awaitingTheirReply > 0 && <span className="text-amber-700 ml-2">{mail.stats.awaitingTheirReply} awaiting theirs</span>}
+          {!!mail.threads?.length && (
+            <ul className="mt-1 space-y-0.5">
+              {mail.threads.slice(0, 3).map((t) => (
+                <li key={t.threadId} className="truncate">
+                  <span className="text-neutral-400 tabular-nums mr-1">{String(t.lastAt).slice(0, 10)}</span>
+                  <a href={t.url} target="_blank" rel="noreferrer" className="text-primary-600 hover:underline">{t.subject || '(no subject)'}</a>
+                  <span className="text-neutral-400 ml-1">{t.lastDirection === 'in' ? '· they wrote last' : '· you wrote last'}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
       {!signals.length && (
         <p className="text-sm text-neutral-500">Nothing matched yet. Meetings attach by attendee email domain or company name in the notes; Jira requests by the ALIS subdomain on the issue.</p>
       )}
