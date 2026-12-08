@@ -297,6 +297,24 @@ async function updateTask(id, fields) {
   return { id: res.body.id, properties: res.body.properties };
 }
 
+// HubSpot-defined association type: Note -> Company.
+const NOTE_TO_COMPANY = 202;
+const escapeHtml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/** Creates a note on a company (owned by me). Body is plain text; newlines become <br>. */
+async function createNote({ companyId, body }) {
+  if (!companyId || !/^\d+$/.test(String(companyId))) throw badRequest('A company is required for a note');
+  const text = String(body || '').trim();
+  if (!text) throw badRequest('Note text is required');
+  const ownerId = await getOwnerId();
+  const res = await hs('POST', '/crm/v3/objects/notes', {
+    properties: { hs_note_body: escapeHtml(text.slice(0, 5000)).replace(/\n/g, '<br>'), hs_timestamp: new Date().toISOString(), hubspot_owner_id: String(ownerId) },
+    associations: [{ to: { id: String(companyId) }, types: [{ associationCategory: 'HUBSPOT_DEFINED', associationTypeId: NOTE_TO_COMPANY }] }],
+  });
+  if (res.status !== 201 && res.status !== 200) throw fail('note create', res);
+  return { id: res.body.id };
+}
+
 /** Marks many tasks COMPLETED via HubSpot's batch update (100 a call). Returns { completed: [ids], failed: [ids] }. */
 async function completeTasks(ids) {
   const completed = [];
@@ -315,4 +333,4 @@ async function completeTasks(ids) {
   return { completed, failed };
 }
 
-module.exports = { getMyCompanies, listOpenTasks, createTask, updateTask, completeTasks, snapshotTasksNow };
+module.exports = { getMyCompanies, listOpenTasks, createTask, updateTask, completeTasks, createNote, snapshotTasksNow };

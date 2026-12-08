@@ -436,6 +436,130 @@ function AiAssistant({ tasks, onSetHigh, onComplete, onError }) {
   );
 }
 
+// ── meeting -> tasks ─────────────────────────────────────────────────────
+// Paste a transcript or notes; Gemini proposes tasks/follow-ups/notes. Nothing
+// is created in HubSpot until rows are checked and "Create selected" is hit.
+// Transcripts are sent as-is, so this is for account-level meetings only.
+function MeetingAssistant({ companies, onCreated, onError }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState('');
+  const [meetingDate, setMeetingDate] = useState(toInput(new Date()));
+  const [busy, setBusy] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [analysis, setAnalysis] = useState(null);
+  const [rows, setRows] = useState([]);
+
+  const resolveCompany = (name, fallbackText) => {
+    if (name) {
+      const exact = companies.find((c) => c.name.toLowerCase() === name.toLowerCase());
+      if (exact) return exact.id;
+    }
+    return matchCompanies(`${name || ''} ${fallbackText || ''}`, companies)[0]?.id ?? null;
+  };
+
+  async function analyze() {
+    setBusy(true); onError(''); setAnalysis(null); setRows([]);
+    try {
+      const res = await fetch('/api/ai/meeting', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ transcript: text, meetingDate }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+      setAnalysis(data);
+      const due = (d, plusDays) => d || toInput(addDays(new Date(), plusDays));
+      let n = 0;
+      setRows([
+        ...data.tasks.map((t) => ({ key: `r${n++}`, kind: 'task', title: t.title, companyId: resolveCompany(t.company, t.title), due: due(t.dueDate, 3), high: t.priority === 'HIGH', checked: true, note: t.evidence })),
+        ...data.waitingOn.map((w) => ({ key: `r${n++}`, kind: 'followup', title: w.followUpTitle, companyId: resolveCompany(w.company, w.followUpTitle), due: due(w.followUpDate, 7), high: false, checked: false, note: `Waiting on ${w.who}: ${w.what}` })),
+        ...data.notes.map((nt) => ({ key: `r${n++}`, kind: 'note', title: nt.body, companyId: resolveCompany(nt.company, nt.body), checked: false })),
+      ]);
+    } catch (e) { onError(e.message); } finally { setBusy(false); }
+  }
+
+  const patchRow = (key, fields) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...fields } : r)));
+  const selected = rows.filter((r) => r.checked);
+  const needsCompany = selected.some((r) => r.kind === 'note' && !r.companyId);
+
+  async function createSelected() {
+    if (!selected.length || creating || needsCompany) return;
+    setCreating(true); onError('');
+    const failed = [];
+    const done = new Set();
+    for (const r of selected) {
+      try {
+        if (r.kind === 'note') await api('/notes', { method: 'POST', body: { companyId: r.companyId, body: r.title } });
+        else onCreated(await api('', { method: 'POST', body: { subject: r.title.trim(), dueAt: atNine(fromInput(r.due)).toISOString(), priority: r.high ? 'HIGH' : 'NONE', companyId: r.companyId } }));
+        done.add(r.key);
+      } catch (e) { failed.push(`"${r.title.slice(0, 40)}": ${e.message}`); }
+    }
+    setRows((rs) => rs.filter((r) => !done.has(r.key)));
+    if (failed.length) onError(`${done.size} created, ${failed.length} failed — ${failed.join('; ')}`);
+    setCreating(false);
+  }
+
+  const LABEL = { task: 'Task', followup: 'Follow-up', note: 'Note' };
+  return (
+    <div className="bg-white border border-neutral-200 rounded-lg shadow-sm p-3 space-y-3">
+      <button type="button" className="flex items-center gap-2 text-sm font-semibold text-neutral-700" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+        <span className="text-xs text-neutral-400">{open ? '▼' : '▶'}</span> Meeting → tasks
+        <span className="text-xs font-normal text-neutral-400">paste a transcript or notes; review proposals before anything is created</span>
+      </button>
+      {open && (
+        <div className="space-y-3">
+          <textarea className="w-full border border-neutral-300 rounded px-2 py-1.5 text-sm h-40" placeholder="Paste the transcript or your notes from Read AI, Gong, etc."
+            value={text} onChange={(e) => setText(e.target.value)} />
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            <label className="flex items-center gap-1">Meeting date <input type="date" className="border border-neutral-300 rounded px-1 py-0.5" value={meetingDate} onChange={(e) => e.target.value && setMeetingDate(e.target.value)} /></label>
+            <button type="button" className="btn-primary text-xs" disabled={busy || text.trim().length < 40} onClick={analyze}>{busy ? 'Reading…' : 'Find follow-ups'}</button>
+            <span className="text-neutral-400">The full text is sent to Gemini — paste account-level meetings only, nothing with resident names or health details.</span>
+          </div>
+
+          {analysis && (
+            <div className="space-y-3">
+              {analysis.summary && <p className="text-sm text-neutral-700">{analysis.summary}</p>}
+              {analysis.blockers.length > 0 && (
+                <div className="text-sm border border-amber-200 bg-amber-50 rounded p-2">
+                  <div className="text-xs font-semibold text-amber-800 uppercase tracking-wide mb-1">Blockers raised</div>
+                  <ul className="list-disc pl-5">{analysis.blockers.map((b, i) => <li key={i}>{b.text}{b.company && <span className="text-xs text-amber-700 ml-1">({b.company})</span>}</li>)}</ul>
+                </div>
+              )}
+              {rows.length === 0 && <p className="text-sm text-neutral-500">No proposals left.</p>}
+              <ul className="space-y-2">
+                {rows.map((r) => (
+                  <li key={r.key} className="border border-neutral-100 rounded p-2 space-y-1.5">
+                    <div className="flex items-start gap-2">
+                      <input type="checkbox" className="mt-1.5" checked={r.checked} onChange={(e) => patchRow(r.key, { checked: e.target.checked })} />
+                      <span className="text-[11px] px-1.5 py-0.5 mt-0.5 rounded bg-neutral-100 text-neutral-600 shrink-0">{LABEL[r.kind]}</span>
+                      {r.kind === 'note'
+                        ? <textarea className="flex-1 border border-neutral-300 rounded px-2 py-1 text-sm h-16" value={r.title} onChange={(e) => patchRow(r.key, { title: e.target.value })} />
+                        : <input className="flex-1 border border-neutral-300 rounded px-2 py-1 text-sm" value={r.title} onChange={(e) => patchRow(r.key, { title: e.target.value })} />}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3 pl-6 text-xs">
+                      <CompanyPicker companies={companies} candidates={[]} value={r.companyId} onChange={(id) => patchRow(r.key, { companyId: id })} />
+                      {r.kind !== 'note' && <>
+                        <label className="flex items-center gap-1">Due <input type="date" className="border border-neutral-300 rounded px-1 py-0.5" value={r.due} onChange={(e) => e.target.value && patchRow(r.key, { due: e.target.value })} /></label>
+                        <label className="flex items-center gap-1"><input type="checkbox" checked={r.high} onChange={(e) => patchRow(r.key, { high: e.target.checked })} /> High priority</label>
+                      </>}
+                      {r.note && <span className="text-neutral-400 italic">{r.note}</span>}
+                      {r.kind === 'note' && !r.companyId && <span className="text-amber-700">Pick a company to save this note</span>}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+              {rows.length > 0 && (
+                <div className="flex items-center gap-3 text-xs">
+                  <button type="button" className="btn-primary text-xs" disabled={!selected.length || creating || needsCompany} onClick={createSelected}>
+                    {creating ? 'Creating…' : `Create selected in HubSpot (${selected.length})`}
+                  </button>
+                  <span className="text-neutral-400">Tasks and follow-ups are created as tasks assigned to you; notes are saved on the company record.</span>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ── page ─────────────────────────────────────────────────────────────────
 const BUCKETS = [
   { key: 'high', label: 'High priority', color: 'text-red-700' },
@@ -546,6 +670,8 @@ export default function Tasks() {
     } catch (e) { setError(e.message); } finally { setBulkBusy(false); }
   }
 
+  const handleCreated = (t) => { recentRef.current.push({ at: Date.now(), task: t }); setTasks((prev) => [t, ...prev]); };
+
   async function setHigh(id) {
     const prev = tasks.find((t) => t.id === id);
     replaceTask({ ...prev, priority: 'HIGH' });
@@ -579,7 +705,7 @@ export default function Tasks() {
         <button type="button" className="text-sm text-primary-600 hover:underline" onClick={load} disabled={loading}>{loading ? 'Loading…' : 'Refresh'}</button>
       </div>
 
-      <CaptureBar companies={companies} onCreated={(t) => { recentRef.current.push({ at: Date.now(), task: t }); setTasks((prev) => [t, ...prev]); }} />
+      <CaptureBar companies={companies} onCreated={handleCreated} />
 
       <section id="tasks-report" className="bg-white border border-neutral-200 rounded-lg shadow-sm scroll-mt-4">
         <div className={`px-3 py-2 ${collapsed.report ? '' : 'border-b border-neutral-200'}`}>
@@ -611,6 +737,8 @@ export default function Tasks() {
       {loading && tasks.length === 0 && <div className="text-sm text-neutral-500">Pulling tasks from HubSpot (about 5 seconds)…</div>}
 
       <AiAssistant tasks={visible} onSetHigh={setHigh} onComplete={completeIds} onError={setError} />
+
+      <MeetingAssistant companies={companies} onError={setError} onCreated={handleCreated} />
 
       {BUCKETS.map((b) => grouped[b.key].length > 0 && (
         <section key={b.key} id={`tasks-${b.key}`} className="bg-white border border-neutral-200 rounded-lg shadow-sm scroll-mt-4">

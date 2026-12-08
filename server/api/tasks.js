@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { getKpiMetricHistory } = require('../db/database');
-const { getMyCompanies, listOpenTasks, createTask, updateTask, completeTasks } = require('../services/hubspotTasks');
+const { getMyCompanies, listOpenTasks, createTask, updateTask, completeTasks, createNote } = require('../services/hubspotTasks');
 
 // Tasks tab — open HubSpot tasks for my accounts, plus capture/edit/complete.
 // Deliberately no DELETE: complete-only, so a fat-finger can't remove a HubSpot record.
@@ -43,7 +43,14 @@ router.post('/bulk-complete', async (req, res, next) => {
   } catch (err) { send(err, res, next); }
 });
 
-router.patch('/:id',async (req, res, next) => {
+// Create a note on a company (used by the meeting-to-tasks proposals).
+router.post('/notes', async (req, res, next) => {
+  try {
+    res.status(201).json(await createNote({ companyId: req.body?.companyId, body: req.body?.body }));
+  } catch (err) { send(err, res, next); }
+});
+
+router.patch('/:id', async (req, res, next) => {
   try {
     if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ error: 'task id must be numeric' });
     const { subject, body, dueAt, priority, status } = req.body || {};

@@ -1201,6 +1201,30 @@ router.get('/export-pdf', async (req, res) => {
 // one mapping shouldn't require re-running the full ~5-minute,
 // 93-account job just to confirm the fix worked. Synchronous (one or two
 // external calls, not ~93) — no job-tracking needed at this scale.
+// AI churn/upsell signals — read-only. The last run is kept in memory (it
+// survives page reloads, not a server restart) so opening the dashboard
+// doesn't re-spend a ~30s model call; POST /ai-signals/run does a fresh one.
+let lastAiSignals = null;
+let aiSignalsRunning = false;
+router.get('/ai-signals', (req, res) => {
+  res.json({ running: aiSignalsRunning, ...(lastAiSignals || { at: null, analyzed: 0, results: null }) });
+});
+router.post('/ai-signals/run', async (req, res) => {
+  if (aiSignalsRunning) return res.status(409).json({ error: 'An analysis is already running' });
+  aiSignalsRunning = true;
+  try {
+    const accounts = getEnrichedAccounts().filter((a) => !a.lifecycle_flag);
+    if (!accounts.length) return res.status(400).json({ error: 'No accounts loaded — refresh the dashboard first' });
+    const historyById = new Map(accounts.map((a) => [String(a.hubspot_company_id), getHealthScoreHistory('account_health', a.hubspot_company_id, 120)]));
+    lastAiSignals = await require('../services/ai/portfolioSignals').scorePortfolio(accounts, historyById);
+    res.json({ running: false, ...lastAiSignals });
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ error: err.message });
+  } finally {
+    aiSignalsRunning = false;
+  }
+});
+
 // PATCH /api/account-health/tickets/:id/priority — applies an accepted AI
 // triage suggestion. Priority only (LOW/MEDIUM/HIGH); nothing else on the
 // ticket is ever written from here.
