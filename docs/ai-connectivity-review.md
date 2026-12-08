@@ -138,3 +138,5 @@ Also do: shared `mcpClient.js` + a single **Connections** panel (Google, Read AI
 ## Status (2026-12-08)
 
 Phase 0 and Phase 1 are built: shared `mcpClient.js` (Read AI now uses it), `ai_calls` log, `account_signals` + `company_domains` tables, `accountSignals.js` (attendee-domain and company-name matching), meeting sweep writes signals, account brief and churn scoring read them, Account Drawer Timeline, and a Connections page. Verified with stubbed data; no real meeting has been swept yet because Drive scope is not granted and Read AI is not connected.
+
+Phase 2 (Atlassian, read-only) is built: `services/jira.js` sweeps the ODM project through the Atlassian MCP, maps issues to accounts by the "ALIS Company URL" subdomain (company_hosts), stores `jira_issues` plus timeline signals, feeds open-request facts to the account brief and churn scoring, and shows existing ODM requests on the Organic Add page. Needs a one-time sign-in from the Connections page. Verified with stubbed MCP responses only.

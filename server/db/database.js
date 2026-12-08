@@ -619,6 +619,24 @@ async function initDb() {
       error         TEXT
     );
     CREATE INDEX IF NOT EXISTS idx_ai_calls_at ON ai_calls (at);
+    CREATE TABLE IF NOT EXISTS jira_issues (
+      issue_key          TEXT PRIMARY KEY,
+      project            TEXT,
+      summary            TEXT,
+      status             TEXT,
+      status_category    TEXT,
+      assignee           TEXT,
+      request_type       TEXT,
+      alis_host          TEXT,
+      hubspot_company_id TEXT,
+      created_at         TEXT,
+      updated_at         TEXT,
+      resolved_at        TEXT,
+      url                TEXT,
+      fetched_at         TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_jira_issues_company ON jira_issues (hubspot_company_id);
+    CREATE INDEX IF NOT EXISTS idx_jira_issues_host ON jira_issues (alis_host);
   `);
 
   // 2026) — this app has no calendar API integration (no OAuth flow for
@@ -1179,6 +1197,31 @@ function listCompanyDomains() {
 /** Distinct (company, email) pairs from the cached HubSpot key contacts. */
 function listKeyContactEmails() {
   return queryAll("SELECT hubspot_company_id, email FROM key_contacts WHERE email IS NOT NULL AND email != ''");
+}
+
+/** HubSpot company id for an ALIS subdomain ("viva" for viva.alisonline.com), or null when unmapped. */
+function getCompanyIdForHost(host) {
+  const h = String(host || '').toLowerCase().replace(/\.alisonline\.com$/, '');
+  if (!h) return null;
+  const row = queryOne('SELECT hubspot_company_id FROM company_hosts WHERE lower(company_host) IN (?, ?) AND hubspot_company_id IS NOT NULL', [h, `${h}.alisonline.com`]);
+  return row ? String(row.hubspot_company_id) : null;
+}
+
+function upsertJiraIssue(i) {
+  run(
+    `INSERT OR REPLACE INTO jira_issues (issue_key, project, summary, status, status_category, assignee, request_type, alis_host, hubspot_company_id, created_at, updated_at, resolved_at, url, fetched_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [i.key, i.project, i.summary, i.status, i.statusCategory, i.assignee, i.requestType, i.host, i.companyId, i.createdAt, i.updatedAt, i.resolvedAt, i.url, new Date().toISOString()]
+  );
+}
+
+const jiraRow = (r) => ({ key: r.issue_key, project: r.project, summary: r.summary, status: r.status, statusCategory: r.status_category, assignee: r.assignee, requestType: r.request_type, host: r.alis_host, companyId: r.hubspot_company_id, createdAt: r.created_at, updatedAt: r.updated_at, resolvedAt: r.resolved_at, url: r.url });
+
+function listJiraIssues({ companyId = null, host = null, limit = 50 } = {}) {
+  const where = []; const params = [];
+  if (companyId) { where.push('hubspot_company_id = ?'); params.push(String(companyId)); }
+  if (host) { where.push('alis_host = ?'); params.push(String(host).toLowerCase()); }
+  return queryAll(`SELECT * FROM jira_issues ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY updated_at DESC LIMIT ?`, [...params, limit]).map(jiraRow);
 }
 
 function recordAiCall({ feature, model, ok, ms, promptTokens, outputTokens, error }) {
@@ -2409,7 +2452,7 @@ function getTeamAmSnapshot(hubspotCompanyId) {
 }
 
 module.exports = {
-  listAnalyzedMeetingSweeps, upsertAccountSignal, listAccountSignals, addCompanyDomain, listCompanyDomains, listKeyContactEmails, recordAiCall, summarizeAiCalls,
+  getCompanyIdForHost, upsertJiraIssue, listJiraIssues, listAnalyzedMeetingSweeps, upsertAccountSignal, listAccountSignals, addCompanyDomain, listCompanyDomains, listKeyContactEmails, recordAiCall, summarizeAiCalls,
   getMeetingSweep, addMeetingSweep, listPendingMeetingSweeps, setMeetingSweepStatus, listMeetingSweepTitlesOnDate,
   initDb, getDb, createJob, getJob, listJobs, setJobStatus, setItemStatus,
   deleteJob, cancelJob, pauseJob, resumeJob, addGLSyncDetail, getGLSyncDetails,

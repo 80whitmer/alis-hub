@@ -111,30 +111,55 @@ function timeline(companyId, limit = 50) {
   return db.listAccountSignals(companyId, { limit });
 }
 
+const daysSince = (d) => (d ? Math.max(0, Math.round((Date.now() - new Date(d).getTime()) / dayMs)) : null);
+
+/** Open engineering/onboarding requests (Jira) for the AI layer: key, title, status, ages only. No descriptions or comments. */
+function jiraFacts(companyId) {
+  const issues = db.listJiraIssues({ companyId, limit: 100 });
+  if (!issues.length) return null;
+  const open = issues.filter((i) => i.statusCategory !== 'done');
+  const doneRecently = issues.filter((i) => i.statusCategory === 'done' && daysSince(i.resolvedAt || i.updatedAt) <= 30).length;
+  return {
+    openCount: open.length,
+    completedLast30d: doneRecently,
+    open: open.slice(0, 10).map((i) => ({ key: i.key, title: i.summary.slice(0, 160), type: i.requestType, status: i.status, unassigned: !i.assignee, daysOpen: daysSince(i.createdAt), daysSinceUpdate: daysSince(i.updatedAt) })),
+  };
+}
+
 /**
- * Allow-listed facts for the AI layer, or null when nothing is known. Summaries
- * are Gemini's own redacted summaries, never transcripts.
+ * Allow-listed facts for the AI layer, or null when nothing is known. Meeting
+ * summaries are Gemini's own redacted summaries, never transcripts.
  */
 function getSignalFacts(companyId) {
   if (!companyId) return null;
   const since = new Date(Date.now() - FACT_WINDOW_DAYS * dayMs).toISOString().slice(0, 10);
   const meetings = db.listAccountSignals(companyId, { sinceIso: since, limit: 20 }).filter((s) => s.kind === 'meeting');
-  if (!meetings.length) return null;
-  const daysAgo = (d) => Math.max(0, Math.round((Date.now() - new Date(d).getTime()) / dayMs));
-  const blockerCutoff = Date.now() - RECENT_BLOCKER_DAYS * dayMs;
-  const recentBlockers = meetings.filter((m) => new Date(m.occurredAt).getTime() >= blockerCutoff).flatMap((m) => m.detail?.blockers || []);
-  return {
-    lastMeetingDaysAgo: daysAgo(meetings[0].occurredAt),
-    meetingsLast90d: meetings.filter((m) => daysAgo(m.occurredAt) <= 90).length,
-    blockersRaisedLast60d: recentBlockers.slice(0, 8),
-    recentMeetings: meetings.slice(0, 4).map((m) => ({ date: m.occurredAt, summary: m.detail?.summary || '', waitingOn: (m.detail?.waitingOn || []).map((w) => `${w.who}: ${w.what}`).slice(0, 3) })),
-  };
+  const engineeringRequests = jiraFacts(companyId);
+  if (!meetings.length && !engineeringRequests) return null;
+  const out = {};
+  if (meetings.length) {
+    const blockerCutoff = Date.now() - RECENT_BLOCKER_DAYS * dayMs;
+    const recentBlockers = meetings.filter((m) => new Date(m.occurredAt).getTime() >= blockerCutoff).flatMap((m) => m.detail?.blockers || []);
+    Object.assign(out, {
+      lastMeetingDaysAgo: daysSince(meetings[0].occurredAt),
+      meetingsLast90d: meetings.filter((m) => daysSince(m.occurredAt) <= 90).length,
+      blockersRaisedLast60d: recentBlockers.slice(0, 8),
+      recentMeetings: meetings.slice(0, 4).map((m) => ({ date: m.occurredAt, summary: m.detail?.summary || '', waitingOn: (m.detail?.waitingOn || []).map((w) => `${w.who}: ${w.what}`).slice(0, 3) })),
+    });
+  }
+  if (engineeringRequests) out.engineeringRequests = engineeringRequests;
+  return out;
 }
 
 /** Compact numbers only, for the portfolio-wide scoring prompt. */
 function getSignalCounts(companyId) {
   const f = getSignalFacts(companyId);
-  return f ? { lastMeetingDaysAgo: f.lastMeetingDaysAgo, meetingsLast90d: f.meetingsLast90d, blockersRaisedLast60d: f.blockersRaisedLast60d.length } : null;
+  if (!f) return null;
+  const eng = f.engineeringRequests;
+  return {
+    ...(f.lastMeetingDaysAgo != null ? { lastMeetingDaysAgo: f.lastMeetingDaysAgo, meetingsLast90d: f.meetingsLast90d, blockersRaisedLast60d: f.blockersRaisedLast60d.length } : {}),
+    ...(eng ? { openEngineeringRequests: eng.openCount, oldestOpenRequestDays: eng.open.reduce((m, i) => Math.max(m, i.daysOpen || 0), 0), unassignedOpenRequests: eng.open.filter((i) => i.unassigned).length } : {}),
+  };
 }
 
 module.exports = { externalDomains, resolveCompanies, recordMeetingSignals, backfillFromSweeps, timeline, getSignalFacts, getSignalCounts };

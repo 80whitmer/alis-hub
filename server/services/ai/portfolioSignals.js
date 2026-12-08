@@ -17,7 +17,7 @@ CHURN RISK (higher = more likely to cancel/downgrade within ~12 months). Weigh:
 - Health trend: health score falling over the last 90 days matters more than a steady low score.
 - Financial strain: large aging balance, DSO > 60 days.
 - Commercial signals: cancellation deals in history, no open or recent expansion deals on a mature account, last QBR with many flags.
-- Meetings (when "meetings" is present): no customer meeting in 90+ days on a mature account, or blockers raised recently, raise churn risk; a regular meeting cadence with no blockers is a mitigator. Absent means unknown, not zero.
+- Meetings (when "meetings" is present): no customer meeting in 90+ days on a mature account, or blockers raised recently, raise churn risk; a regular meeting cadence with no blockers is a mitigator. Open Jira delivery requests that are old (30+ days) or unassigned are service strain. Absent means unknown, not zero.
 - Occupancy: low or falling occupancy is a risk for the client's own viability.
 Mitigators: steady/rising health, resolved tickets (closed >= opened), recent won deals.
 

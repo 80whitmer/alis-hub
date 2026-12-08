@@ -4,6 +4,7 @@ const db = require('../db/database');
 const readAi = require('../services/readAi');
 const meetingSweep = require('../services/meetingSweep');
 const accountSignals = require('../services/accountSignals');
+const jira = require('../services/jira');
 const { loadTokens } = require('../services/googleAuth');
 
 // Which outside systems the hub can reach, and what the AI layer has been doing.
@@ -19,10 +20,11 @@ router.get('/', (req, res) => {
         { key: 'hubspot', label: 'HubSpot', connected: !!(process.env.HUBSPOT_PRIVATE_APP_TOKEN || '').trim(), detail: 'Private app token in server/.env', connectUrl: null },
         { key: 'google', label: 'Google (Calendar + Drive, read-only)', connected: !!loadTokens(), detail: 'Meeting-notes folder sweep', connectUrl: '/api/google/oauth/start' },
         { key: 'readai', label: 'Read AI', connected: readAi.isConnected(), detail: 'Meetings and transcripts via MCP, read-only', connectUrl: '/api/readai/oauth/start' },
-        { key: 'atlassian', label: 'Atlassian (Jira + Confluence)', connected: false, planned: true, detail: 'Planned — Phase 2', connectUrl: null },
+        { key: 'atlassian', label: 'Atlassian (Jira, read-only)', connected: jira.conn.isConnected(), detail: `${jira.status().site} · projects ${jira.status().projects.join(', ')} · ODM request status per account`, connectUrl: '/api/atlassian/oauth/start' },
         { key: 'gmail', label: 'Gmail', connected: false, planned: true, detail: 'Planned — Phase 3 (metadata only)', connectUrl: null },
       ],
       sweep: { last: sweep.last, running: sweep.running, pending: sweep.pending.length },
+      jira: { last: jira.status().last, running: jira.status().running },
       ai: { windowDays: days, ...usage },
     });
   } catch (err) { res.status(500).json({ error: err.message }); }

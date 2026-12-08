@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react';
+import OdmRequests from '../components/OdmRequests';
 
 /**
  * Organic Add -> Jira ODM form helper. Paste the JSON from the "/organic-add"
@@ -203,6 +204,8 @@ export default function OrganicAdd() {
           Nothing is sent to Jira from here — you submit the form yourself.
         </p>
       </div>
+
+      <OdmRequests companyUrl={parsed?.companyUrl} />
 
       <div className="space-y-2">
         <textarea
