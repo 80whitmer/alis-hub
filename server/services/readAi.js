@@ -7,7 +7,7 @@ const { createMcpConnection } = require('./mcpClient');
  * never are.
  */
 const MCP_URL = process.env.READAI_MCP_URL || 'https://api.read.ai/mcp';
-const conn = createMcpConnection({ label: 'Read AI', url: MCP_URL, storeName: 'readai-oauth.json', redirectPath: '/api/readai/oauth/callback', redirectEnv: 'READAI_REDIRECT_URI' });
+const conn = createMcpConnection({ label: 'Read AI', url: MCP_URL, storeName: 'readai-oauth.json', redirectPath: '/api/readai/oauth/callback', redirectEnv: 'READAI_REDIRECT_URI', scope: 'mcp:execute offline_access' });
 const { isConnected, startAuth, finishAuth, withClient, callJson } = conn;
 
 /** Meetings started on/after `sinceIso` (id, title, start time, report URL, access level). Newest pages first, all pages. */

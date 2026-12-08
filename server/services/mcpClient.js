@@ -15,7 +15,7 @@ const { UnauthorizedError } = require('@modelcontextprotocol/sdk/client/auth.js'
  *   conn.isConnected(); await conn.startAuth(); await conn.finishAuth(code);
  *   await conn.withClient((client) => conn.callJson(client, 'tool_name', args));
  */
-function createMcpConnection({ label, url, storeName, redirectPath, redirectEnv, clientName = 'alis-hub' }) {
+function createMcpConnection({ label, url, storeName, redirectPath, redirectEnv, clientName = 'alis-hub', scope }) {
   const STORE = path.join(__dirname, '..', 'auth', storeName);
 
   const redirectUri = () => (redirectEnv && process.env[redirectEnv]) || `http://localhost:${process.env.PORT || 3000}${redirectPath}`;
@@ -31,7 +31,7 @@ function createMcpConnection({ label, url, storeName, redirectPath, redirectEnv,
       authUrl: null,
       get redirectUrl() { return redirectUri(); },
       get clientMetadata() {
-        return { client_name: clientName, redirect_uris: [redirectUri()], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' };
+        return { client_name: clientName, redirect_uris: [redirectUri()], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none', ...(scope ? { scope } : {}) };
       },
       clientInformation: () => readStore().client,
       saveClientInformation: (client) => writeStore({ client }),
