@@ -85,3 +85,5 @@ server/automation/data/**
 server/*.png
 server/gl_recon/*.png
 server/gl_recon/*.json
+
+server/db/*.sqlite.*

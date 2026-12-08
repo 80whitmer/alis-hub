@@ -2,7 +2,8 @@ const { google } = require('googleapis');
 const { getAuthorizedClient, loadTokens } = require('./googleAuth');
 const { analyzeMeeting } = require('./ai/meetingAi');
 const { getMyCompanies } = require('./hubspotTasks');
-const { getMeetingSweep, addMeetingSweep, listPendingMeetingSweeps, setMeetingSweepStatus, listMeetingSweepTitlesOnDate } = require('../db/database');
+const db = require('../db/database');
+const { getMeetingSweep, addMeetingSweep, listPendingMeetingSweeps, setMeetingSweepStatus, listMeetingSweepTitlesOnDate } = db;
 const readAi = require('./readAi');
 const accountSignals = require('./accountSignals');
 
@@ -138,6 +139,34 @@ async function sweepReadAi(result, lookbackDays) {
   }
 }
 
+/**
+ * A meeting recorded by both Meet (Drive "Notes by Gemini") and Read AI shows up twice. Drive wins:
+ * a Read AI row whose title matches a Drive row with an analysis on the same date is hidden, and its
+ * timeline signals fold into the Drive meeting (companies only the Read AI copy matched, e.g. via
+ * attendee emails, are kept). Idempotent. Returns how many Read AI duplicates were collapsed.
+ */
+function dedupeCrossSource() {
+  const index = db.listMeetingSweepIndex();
+  const drive = index.filter((r) => !r.fileId.startsWith('readai-') && r.hasAnalysis);
+  let collapsed = 0;
+  for (const r of index.filter((x) => x.fileId.startsWith('readai-'))) {
+    const mine = norm(r.title);
+    if (!mine) continue;
+    const twin = drive.find((d) => d.meetingDate === r.meetingDate && norm(d.title).includes(mine));
+    if (!twin) continue;
+    const signals = db.listAccountSignalsBySource(r.fileId);
+    if (r.status !== 'pending' && !signals.length) continue; // already collapsed
+    if (r.status === 'pending') setMeetingSweepStatus(r.fileId, 'empty');
+    for (const s of signals) {
+      const ref = `${twin.fileId}|${s.companyId}`;
+      if (!db.hasAccountSignal(ref)) db.upsertAccountSignal({ companyId: s.companyId, source: 'drive', kind: s.kind, occurredAt: s.occurredAt, title: s.title, detail: s.detail, url: s.url, sourceRef: ref });
+      db.deleteAccountSignal(s.sourceRef);
+    }
+    collapsed++;
+  }
+  return collapsed;
+}
+
 async function sweep({ lookbackDays = DEFAULT_LOOKBACK_DAYS } = {}) {
   if (running) return { ...last, running: true };
   running = true;
@@ -151,6 +180,7 @@ async function sweep({ lookbackDays = DEFAULT_LOOKBACK_DAYS } = {}) {
     if (readAi.isConnected()) {
       try { await sweepReadAi(result, lookbackDays); } catch (e) { result.error = `Read AI: ${e.message}`; console.warn('[meetingSweep] Read AI sweep failed:', e.message); }
     }
+    try { dedupeCrossSource(); } catch (e) { console.warn('[meetingSweep] dedupe skipped:', e.message); }
   } catch (e) {
     result.error = e.message;
   } finally {
@@ -173,4 +203,4 @@ function startBackgroundSweep() {
   setInterval(tick, minutes * 60 * 1000).unref();
 }
 
-module.exports = { sweep, status, startBackgroundSweep, dismiss: (fileId) => setMeetingSweepStatus(fileId, 'reviewed') };
+module.exports = { dedupeCrossSource, sweep, status, startBackgroundSweep, dismiss: (fileId) => setMeetingSweepStatus(fileId, 'reviewed') };

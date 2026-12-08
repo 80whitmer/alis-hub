@@ -18,6 +18,23 @@ async function initDb() {
 
   if (fs.existsSync(DB_PATH)) {
     const fileBuffer = fs.readFileSync(DB_PATH);
+    // Never start from (and later overwrite) a zero-length / truncated file —
+    // that is how a half-written file from another process wipes everything.
+    if (fileBuffer.length < 1024) {
+      throw new Error(`DB file ${DB_PATH} is only ${fileBuffer.length} bytes — refusing to start. Restore from ${DB_PATH}.bak if present.`);
+    }
+    // Rolling backups: keep a copy at most once per hour, 5 generations.
+    try {
+      const bak = DB_PATH + '.bak';
+      const stale = !fs.existsSync(bak) || Date.now() - fs.statSync(bak).mtimeMs > 3600e3;
+      if (stale) {
+        for (let i = 4; i >= 1; i--) {
+          const from = i === 1 ? bak : `${bak}${i - 1}`;
+          if (fs.existsSync(from)) fs.copyFileSync(from, `${bak}${i}`);
+        }
+        fs.copyFileSync(DB_PATH, bak);
+      }
+    } catch (e) { console.warn('DB backup skipped:', e.message); }
     db = new SQL.Database(fileBuffer);
     console.log('✅  DB loaded from disk:', DB_PATH);
   } else {
@@ -1127,7 +1144,10 @@ function saveToDisk() {
   const data = db.export();
   const buf  = Buffer.from(data);
   fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
-  fs.writeFileSync(DB_PATH, buf);
+  // Atomic: write a temp file then rename, so a reader never sees a partial file.
+  const tmp = `${DB_PATH}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, buf);
+  fs.renameSync(tmp, DB_PATH);
 }
 
 function queryAll(sql, params = []) {
@@ -1290,6 +1310,26 @@ function summarizeAiCalls(sinceIso) {
      FROM ai_calls WHERE at >= ? GROUP BY feature ORDER BY calls DESC`, [sinceIso]);
   const lastError = queryOne('SELECT at, feature, error FROM ai_calls WHERE ok = 0 ORDER BY id DESC LIMIT 1');
   return { byFeature, lastError };
+}
+
+/** Light index of every sweep row (no analysis body), for cross-source duplicate detection. */
+function listMeetingSweepIndex() {
+  return queryAll('SELECT file_id, title, meeting_date, status, analysis_json IS NOT NULL AS has_analysis FROM meeting_sweeps')
+    .map((r) => ({ fileId: r.file_id, title: String(r.title || ''), meetingDate: r.meeting_date, status: r.status, hasAnalysis: !!r.has_analysis }));
+}
+
+/** Signals whose source_ref starts with `${fileId}|` (one per company a meeting was matched to). */
+function listAccountSignalsBySource(fileId) {
+  return queryAll('SELECT * FROM account_signals WHERE source_ref LIKE ?', [`${String(fileId).replace(/[%_]/g, '')}|%`])
+    .map((r) => ({ companyId: r.hubspot_company_id, source: r.source, kind: r.kind, occurredAt: r.occurred_at, title: r.title, detail: r.detail_json ? JSON.parse(r.detail_json) : null, url: r.url, sourceRef: r.source_ref }));
+}
+
+function deleteAccountSignal(sourceRef) {
+  return run('DELETE FROM account_signals WHERE source_ref = ?', [sourceRef]);
+}
+
+function hasAccountSignal(sourceRef) {
+  return !!queryOne('SELECT 1 AS x FROM account_signals WHERE source_ref = ?', [sourceRef]);
 }
 
 function setMeetingSweepStatus(fileId, status) {
@@ -2504,7 +2544,7 @@ function getTeamAmSnapshot(hubspotCompanyId) {
 }
 
 module.exports = {
-  upsertEmailThread, getEmailThreadHistoryIds, listEmailThreads, markEmailCompanySwept, getEmailCompanySwept, getCompanyIdForHost, upsertJiraIssue, listJiraIssues, listAnalyzedMeetingSweeps, upsertAccountSignal, listAccountSignals, addCompanyDomain, listCompanyDomains, listKeyContactEmails, recordAiCall, summarizeAiCalls,
+  listMeetingSweepIndex, listAccountSignalsBySource, deleteAccountSignal, hasAccountSignal, upsertEmailThread, getEmailThreadHistoryIds, listEmailThreads, markEmailCompanySwept, getEmailCompanySwept, getCompanyIdForHost, upsertJiraIssue, listJiraIssues, listAnalyzedMeetingSweeps, upsertAccountSignal, listAccountSignals, addCompanyDomain, listCompanyDomains, listKeyContactEmails, recordAiCall, summarizeAiCalls,
   getMeetingSweep, addMeetingSweep, listPendingMeetingSweeps, setMeetingSweepStatus, listMeetingSweepTitlesOnDate,
   initDb, getDb, createJob, getJob, listJobs, setJobStatus, setItemStatus,
   deleteJob, cancelJob, pauseJob, resumeJob, addGLSyncDetail, getGLSyncDetails,
