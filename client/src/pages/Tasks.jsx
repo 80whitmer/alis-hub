@@ -188,7 +188,7 @@ function CaptureBar({ companies, onCreated }) {
     <div className="bg-white border border-neutral-200 rounded-lg shadow-sm p-4 space-y-3">
       <div className="flex gap-2">
         <input ref={inputRef} autoFocus
-          className="flex-1 border border-neutral-300 rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent-500"
+          className="flex-1 bg-amber-50 border border-amber-300 rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400 focus:bg-white"
           placeholder='Capture a next step — e.g. "Oakwood call re renewal fri !"'
           value={text} onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter') save(); }} />
@@ -527,8 +527,7 @@ function ProposalReview({ analysis, companies, onCreated, onError, onDone }) {
   );
 }
 
-function MeetingAssistant({ companies, onCreated, onError }) {
-  const [open, setOpen] = useState(false);
+function MeetingAssistant({ companies, onCreated, onError, open, onToggle }) {
   const [text, setText] = useState('');
   const [meetingDate, setMeetingDate] = useState(toInput(new Date()));
   const [busy, setBusy] = useState(false);
@@ -546,7 +545,7 @@ function MeetingAssistant({ companies, onCreated, onError }) {
 
   return (
     <div className="bg-white border border-neutral-200 rounded-lg shadow-sm p-3 space-y-3">
-      <button type="button" className="flex items-center gap-2 text-sm font-semibold text-neutral-700" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+      <button type="button" className="flex items-center gap-2 text-sm font-semibold text-neutral-700" onClick={onToggle} aria-expanded={open}>
         <span className="text-xs text-neutral-400">{open ? '▼' : '▶'}</span> Meeting → tasks
         <span className="text-xs font-normal text-neutral-400">paste a transcript or notes; review proposals before anything is created</span>
       </button>
@@ -568,9 +567,8 @@ function MeetingAssistant({ companies, onCreated, onError }) {
 
 // Meetings found by the server's Drive sweep ("Notes by Gemini" docs), each
 // with its proposals waiting for review.
-function MeetingInbox({ companies, onCreated, onError }) {
+function MeetingInbox({ companies, onCreated, onError, open, onToggle }) {
   const [data, setData] = useState(null);
-  const [open, setOpen] = useState(false);
   const [openId, setOpenId] = useState(null);
   const [sweeping, setSweeping] = useState(false);
 
@@ -601,12 +599,12 @@ function MeetingInbox({ companies, onCreated, onError }) {
   return (
     <div className="bg-white border border-neutral-200 rounded-lg shadow-sm p-3 space-y-3">
       <div className="flex flex-wrap items-center gap-3">
-        <button type="button" className="flex items-center gap-2 text-sm font-semibold text-neutral-700" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+        <button type="button" className="flex items-center gap-2 text-sm font-semibold text-neutral-700" onClick={onToggle} aria-expanded={open}>
           <span className="text-xs text-neutral-400">{open ? '▼' : '▶'}</span> Meeting inbox
           <span className={`text-xs font-normal px-1.5 rounded-full ${pending.length ? 'bg-primary-50 text-primary-700' : 'text-neutral-400'}`}>{pending.length}</span>
         </button>
         <span className="text-xs text-neutral-400">
-          {data.connected ? 'Swept automatically from your Meet notes folder' : 'Google Drive not connected yet — open /api/google/oauth/start once'}
+          {data.connected ? `Swept automatically from ${[data.drive && 'your Meet notes folder', data.readAi && 'Read AI'].filter(Boolean).join(' and ')}` : 'No source connected yet — open /api/google/oauth/start (Drive) or /api/readai/oauth/start (Read AI) once'}
           {data.last?.at && ` · last sweep ${new Date(data.last.at).toLocaleTimeString()}`}
         </span>
         {data.connected && <button type="button" className="ml-auto text-xs px-2 py-1 rounded border border-neutral-300 hover:bg-neutral-100 disabled:opacity-50" disabled={sweeping || data.running} onClick={async () => { await sweepNow(); }}>{sweeping || data.running ? 'Sweeping…' : 'Sweep now'}</button>}
@@ -623,7 +621,7 @@ function MeetingInbox({ companies, onCreated, onError }) {
               </button>
               {openId === m.fileId && (
                 <div className="mt-2">
-                  {m.url && <a href={m.url} target="_blank" rel="noreferrer" className="text-xs text-primary-600 hover:underline">Open the notes doc</a>}
+                  {m.url && <a href={m.url} target="_blank" rel="noreferrer" className="text-xs text-primary-600 hover:underline">{m.fileId.startsWith('readai-') ? 'Open in Read AI' : 'Open the notes doc'}</a>}
                   <ProposalReview analysis={m.analysis} companies={companies} onCreated={onCreated} onError={onError} onDone={() => dismiss(m.fileId)} />
                 </div>
               )}
@@ -661,7 +659,7 @@ export default function Tasks() {
   const [showAll, setShowAll] = useState({});
   const BUCKET_CAP = 25;
   const recentRef = useRef([]);
-  const [collapsed, setCollapsed] = useState({ high: true, overdue: true, week: true, later: true, none: true, report: true });
+  const [collapsed, setCollapsed] = useState({ inbox: true, meeting: true, high: true, overdue: true, week: true, later: true, none: true, report: true });
   const [selectMode, setSelectMode] = useState(false);
   const [selected, setSelected] = useState(() => new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -768,6 +766,14 @@ export default function Tasks() {
   const pills = [...BUCKETS.filter((b) => grouped[b.key].length > 0).map((b) => ({ key: b.key, label: b.label, n: grouped[b.key].length, color: b.color })),
     { key: 'report', label: 'Reporting', n: null, color: 'text-neutral-600' }];
 
+  const destinations = [
+    { key: 'ai', label: 'AI assistant' },
+    ...BUCKETS.filter((b) => grouped[b.key].length > 0).map((b) => ({ key: b.key, label: b.label })),
+    { key: 'inbox', label: 'Meeting inbox' },
+    { key: 'meeting', label: 'Meeting → tasks' },
+    { key: 'report', label: 'Tasks reporting' },
+  ].sort((a, b) => a.label.localeCompare(b.label));
+
   return (
     <div className="max-w-5xl mx-auto space-y-5">
       <div id="tasks-top" className="flex items-end justify-between">
@@ -780,8 +786,6 @@ export default function Tasks() {
         <button type="button" className="text-sm text-primary-600 hover:underline" onClick={load} disabled={loading}>{loading ? 'Loading…' : 'Refresh'}</button>
       </div>
 
-      <CaptureBar companies={companies} onCreated={handleCreated} />
-
       <section id="tasks-report" className="bg-white border border-neutral-200 rounded-lg shadow-sm scroll-mt-4">
         <div className={`px-3 py-2 ${collapsed.report ? '' : 'border-b border-neutral-200'}`}>
           <button type="button" className="flex items-center gap-2 text-sm font-semibold text-neutral-700" onClick={() => toggleCollapsed('report')} aria-expanded={!collapsed.report}>
@@ -792,10 +796,24 @@ export default function Tasks() {
         {!collapsed.report && <div className="p-4"><TasksReport /></div>}
       </section>
 
+      <div id="tasks-inbox" className="scroll-mt-4">
+        <MeetingInbox companies={companies} onError={setError} onCreated={handleCreated} open={!collapsed.inbox} onToggle={() => toggleCollapsed('inbox')} />
+      </div>
+
+      <div id="tasks-meeting" className="scroll-mt-4">
+        <MeetingAssistant companies={companies} onError={setError} onCreated={handleCreated} open={!collapsed.meeting} onToggle={() => toggleCollapsed('meeting')} />
+      </div>
+
+      <CaptureBar companies={companies} onCreated={handleCreated} />
+
+      <div id="tasks-ai" className="scroll-mt-4">
+        <AiAssistant tasks={visible} onSetHigh={setHigh} onComplete={completeIds} onError={setError} />
+      </div>
+
       {error && <div className="text-sm text-red-700 bg-red-50 border border-red-200 rounded p-3">{error}</div>}
 
       <div className="flex items-center gap-4 text-sm">
-        <input className="border border-neutral-300 rounded px-2 py-1 w-64" placeholder="Filter by task or company…" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <input className="flex-1 min-w-[20rem] bg-amber-50 border border-amber-300 rounded px-3 py-2 text-base focus:outline-none focus:ring-2 focus:ring-amber-400 focus:bg-white" placeholder="Filter by task or company…" value={search} onChange={(e) => setSearch(e.target.value)} />
         <label className="flex items-center gap-1 text-neutral-600"><input type="checkbox" checked={mineOnly} onChange={(e) => setMineOnly(e.target.checked)} /> Assigned to me only</label>
         <span className="ml-auto text-neutral-500">{visible.length} open</span>
       </div>
@@ -810,12 +828,6 @@ export default function Tasks() {
       </div>
 
       {loading && tasks.length === 0 && <div className="text-sm text-neutral-500">Pulling tasks from HubSpot (about 5 seconds)…</div>}
-
-      <AiAssistant tasks={visible} onSetHigh={setHigh} onComplete={completeIds} onError={setError} />
-
-      <MeetingInbox companies={companies} onError={setError} onCreated={handleCreated} />
-
-      <MeetingAssistant companies={companies} onError={setError} onCreated={handleCreated} />
 
       {BUCKETS.map((b) => grouped[b.key].length > 0 && (
         <section key={b.key} id={`tasks-${b.key}`} className="bg-white border border-neutral-200 rounded-lg shadow-sm scroll-mt-4">
@@ -864,8 +876,8 @@ export default function Tasks() {
 
       <FloatingSectionNav
         watchSectionId="tasks-top"
-        sections={[{ category: 'Task sections', items: pills.map((p) => p.label) }]}
-        onSelect={(label) => jumpTo(pills.find((p) => p.label === label).key)}
+        sections={[{ category: 'Jump to', items: destinations.map((d) => d.label) }]}
+        onSelect={(label) => jumpTo(destinations.find((d) => d.label === label).key)}
       />
       <BackToTopButton />
     </div>

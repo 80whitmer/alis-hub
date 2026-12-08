@@ -1103,6 +1103,11 @@ function listPendingMeetingSweeps() {
     .map((r) => ({ fileId: r.file_id, title: r.title, meetingDate: r.meeting_date, url: r.file_url, analysis: r.analysis_json ? JSON.parse(r.analysis_json) : null }));
 }
 
+/** Titles of swept meetings on a date (used to avoid proposing the same meeting from two sources). */
+function listMeetingSweepTitlesOnDate(date) {
+  return queryAll("SELECT title FROM meeting_sweeps WHERE meeting_date = ? AND file_id NOT LIKE 'readai-%'", [date]).map((r) => String(r.title || ''));
+}
+
 function setMeetingSweepStatus(fileId, status) {
   return run('UPDATE meeting_sweeps SET status = ? WHERE file_id = ?', [status, fileId]);
 }
@@ -2315,7 +2320,7 @@ function getTeamAmSnapshot(hubspotCompanyId) {
 }
 
 module.exports = {
-  getMeetingSweep, addMeetingSweep, listPendingMeetingSweeps, setMeetingSweepStatus,
+  getMeetingSweep, addMeetingSweep, listPendingMeetingSweeps, setMeetingSweepStatus, listMeetingSweepTitlesOnDate,
   initDb, getDb, createJob, getJob, listJobs, setJobStatus, setItemStatus,
   deleteJob, cancelJob, pauseJob, resumeJob, addGLSyncDetail, getGLSyncDetails,
   addKpiSnapshot, getKpiSnapshot, updateKpiSnapshotSummary, syncJobItems,
