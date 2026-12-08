@@ -4,6 +4,7 @@ import {
   BarChart, Bar, Cell, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, PieChart, Pie, LabelList,
   LineChart, Line,
 } from 'recharts';
+import { ConnectionsButton } from '../components/ConnectionsDrawer';
 import Drawer from '../components/Drawer';
 import BackToTopButton from '../components/BackToTopButton';
 import FloatingSectionNav from '../components/FloatingSectionNav';
@@ -4825,6 +4826,7 @@ export default function TeamAmDashboard() {
       </div>
 
       <UtilityPanel>
+        <ConnectionsButton />
         <div className="flex items-center gap-2 bg-neutral-50 border border-neutral-200 rounded-lg px-2.5 py-1.5">
           <ExportExcelButton accounts={accounts} rollup={rollup} rollupByAccountManager={rollupByAccountManager} />
           <ExportPptButton />

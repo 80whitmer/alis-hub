@@ -15,6 +15,7 @@ import EvaluationDetail from './pages/EvaluationDetail';
 import OrganicAdd from './pages/OrganicAdd';
 import Tasks from './pages/Tasks';
 import Connections from './pages/Connections';
+import { ConnectionsDrawer } from './components/ConnectionsDrawer';
 import { version } from './version.json';
 
 // Evaluation Lookup deliberately has no top-nav entry — it's not a
@@ -66,6 +67,8 @@ export default function App() {
           v{version}
         </div>
       </header>
+
+      <ConnectionsDrawer />
 
       {/* Page content — With proper spacing */}
       <main className="flex-1 px-6 py-8">

@@ -8,6 +8,26 @@ const jira = require('../services/jira');
 const { loadTokens, grantedScopes } = require('../services/googleAuth');
 const gmail = require('../services/gmail');
 
+/** Issue counts and the most useful follow-ups, from stored rows (survives server restarts, unlike the in-memory last-run). */
+function jiraStored() {
+  const issues = db.listJiraIssues({ limit: 1000 });
+  const mapped = issues.filter((i) => i.companyId);
+  const unmappedHosts = new Map();
+  for (const i of issues) if (!i.companyId) { const h = i.host || '(no ALIS URL on issue)'; unmappedHosts.set(h, (unmappedHosts.get(h) || 0) + 1); }
+  return {
+    total: issues.length, mapped: mapped.length, unmapped: issues.length - mapped.length,
+    open: issues.filter((i) => i.statusCategory !== 'done').length,
+    unassignedOpen: issues.filter((i) => i.statusCategory !== 'done' && !i.assignee).length,
+    unmappedHosts: [...unmappedHosts].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([host, issues]) => ({ host, issues })),
+    recent: issues.slice(0, 8).map((i) => ({ key: i.key, summary: i.summary, status: i.status, statusCategory: i.statusCategory, assignee: i.assignee, mapped: !!i.companyId, updatedAt: i.updatedAt, url: i.url })),
+  };
+}
+
+function gmailStored() {
+  const threads = db.listEmailThreads({ limit: 5000 });
+  return { threads: threads.length, accounts: new Set(threads.map((t) => t.companyId)).size, awaitingMyReply: threads.filter((t) => { const d = (Date.now() - new Date(t.lastAt).getTime()) / 86400000; return t.lastDirection === 'in' && d >= 2 && d <= 45; }).length };
+}
+
 // Which outside systems the hub can reach, and what the AI layer has been doing.
 // Never returns tokens or keys — only whether they exist.
 router.get('/', (req, res) => {
@@ -24,9 +44,15 @@ router.get('/', (req, res) => {
         { key: 'atlassian', label: 'Atlassian (Jira, read-only)', connected: jira.conn.isConnected(), detail: `${jira.status().site} · projects ${jira.status().projects.join(', ')} · ODM request status per account`, connectUrl: '/api/atlassian/oauth/start' },
         { key: 'gmail', label: 'Gmail (metadata only, read-only)', connected: gmail.hasScope(), detail: gmail.hasScope() ? 'Dates, direction and counts per account; no message bodies, nothing sent to AI' : 'Approve Gmail access with the Google link above (one re-consent covers all Google scopes)', connectUrl: '/api/google/oauth/start' },
       ],
-      sweep: { last: sweep.last, running: sweep.running, pending: sweep.pending.length },
-      gmail: { last: gmail.status().last, running: gmail.status().running },
-      jira: { last: jira.status().last, running: jira.status().running },
+      sweep: {
+        last: sweep.last, running: sweep.running, pending: sweep.pending.length, drive: sweep.drive, readAi: sweep.readAi,
+        pendingMeetings: sweep.pending.slice(0, 12).map((m) => ({
+          fileId: m.fileId, title: String(m.title || '').replace(/\s*-\s*Notes by Gemini\s*$/i, ''), meetingDate: m.meetingDate, url: m.url,
+          proposals: m.analysis ? (m.analysis.tasks?.length || 0) + (m.analysis.waitingOn?.length || 0) + (m.analysis.notes?.length || 0) : 0,
+        })),
+      },
+      gmail: { last: gmail.status().last, running: gmail.status().running, stored: gmailStored() },
+      jira: { last: jira.status().last, running: jira.status().running, site: jira.status().site, projects: jira.status().projects, stored: jiraStored() },
       ai: { windowDays: days, ...usage },
     });
   } catch (err) { res.status(500).json({ error: err.message }); }

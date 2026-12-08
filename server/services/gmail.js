@@ -24,7 +24,11 @@ const GMAIL_SCOPE = 'https://www.googleapis.com/auth/gmail.readonly';
 const LOOKBACK_DAYS = Number(process.env.GMAIL_SWEEP_LOOKBACK_DAYS || 90);
 const DOMAINS_PER_QUERY = 8;
 const MAX_PAGES = 3;
-const CONCURRENCY = 4;
+const CONCURRENCY = 1;
+// Gmail enforces a per-user, per-minute quota-unit budget (threads.get costs 10 units). A first
+// sweep over many accounts hit it, so calls are paced and rate-limit errors back off and retry.
+const PACE_MS = Number(process.env.GMAIL_PACE_MS || 250);
+const BACKOFF_MS = (process.env.GMAIL_BACKOFF_MS || '15000,30000,60000,90000').split(',').map(Number);
 const HEADERS = ['From', 'To', 'Cc', 'Date', 'Subject'];
 
 let last = { at: null, companies: 0, threads: 0, skipped: 0, error: null };
@@ -76,11 +80,33 @@ function summarizeThread(thread, domains) {
   };
 }
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+class RateLimited extends Error {}
+
+function isRateLimit(e) {
+  const status = e.code || e.status || e.response?.status;
+  const msg = String(e.message || '');
+  return status === 429 || (status === 403 && /rate|quota/i.test(msg)) || /quota exceeded|rateLimitExceeded/i.test(msg);
+}
+
+/** Runs one Gmail call, backing off and retrying on rate-limit errors; throws RateLimited when it keeps failing. */
+async function gmailCall(fn) {
+  for (let attempt = 0; ; attempt++) {
+    try { return await fn(); }
+    catch (e) {
+      if (!isRateLimit(e)) throw e;
+      if (attempt >= BACKOFF_MS.length) throw new RateLimited('Gmail quota exceeded; sweep paused and will resume on the next run (threads already fetched are kept).');
+      await sleep(BACKOFF_MS[attempt]);
+    }
+  }
+}
+
 async function listThreadIds(gmail, q) {
   const out = [];
   let pageToken;
   for (let page = 0; page < MAX_PAGES; page++) {
-    const { data } = await gmail.users.threads.list({ userId: 'me', q, maxResults: 100, pageToken });
+    const { data } = await gmailCall(() => gmail.users.threads.list({ userId: 'me', q, maxResults: 100, pageToken }));
     out.push(...(data.threads || []));
     pageToken = data.nextPageToken;
     if (!pageToken) break;
@@ -106,7 +132,8 @@ async function sweepCompany(gmail, companyId, domains, result, sinceDays) {
   const todo = [...seen].filter(([id, hist]) => known.get(id) !== String(hist));
   result.skipped += seen.size - todo.length;
   await pool(todo, CONCURRENCY, async ([id]) => {
-    const { data } = await gmail.users.threads.get({ userId: 'me', id, format: 'metadata', metadataHeaders: HEADERS });
+    const { data } = await gmailCall(() => gmail.users.threads.get({ userId: 'me', id, format: 'metadata', metadataHeaders: HEADERS }));
+    await sleep(PACE_MS);
     const summary = summarizeThread(data, domains);
     if (!summary) return;
     db.upsertEmailThread({ ...summary, companyId });
@@ -125,7 +152,10 @@ async function sweep({ lookbackDays = LOOKBACK_DAYS } = {}) {
     const gmail = google.gmail({ version: 'v1', auth: getAuthorizedClient() });
     for (const [companyId, domains] of companyDomains()) {
       try { await sweepCompany(gmail, companyId, domains, result, Math.max(1, Math.round(lookbackDays))); result.companies++; }
-      catch (e) { result.error = `company ${companyId}: ${e.message}`; console.warn('[gmail]', result.error); }
+      catch (e) {
+        if (e instanceof RateLimited) { result.error = e.message; console.warn('[gmail]', e.message); break; } // stop; progress is kept
+        result.error = `company ${companyId}: ${e.message}`; console.warn('[gmail]', result.error);
+      }
     }
   } catch (e) {
     result.error = e.message;
