@@ -31,6 +31,7 @@ const internalTicketsRouter = require('./api/internalTickets');
 const pinnedNotesRouter = require('./api/pinnedNotes');
 const accountTruthRouter = require('./api/accountTruth');
 const tasksRouter = require('./api/tasks');
+const aiRouter = require('./api/ai');
 
 const app  = express();
 const PORT = process.env.PORT || 3000;
@@ -75,6 +76,7 @@ app.use('/api/internal-tickets', internalTicketsRouter);
 app.use('/api/pinned-notes', pinnedNotesRouter);
 app.use('/api/account-truth', accountTruthRouter);
 app.use('/api/tasks', tasksRouter);
+app.use('/api/ai', aiRouter);
 app.get('/api/health', (_, res) => res.json({ ok: true, ts: Date.now() }));
 
 // Error handler middleware — must be last

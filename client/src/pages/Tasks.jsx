@@ -315,6 +315,127 @@ function TaskRow({ task, onChange, onError, selectMode = false, selected = false
   );
 }
 
+// ── AI assistant ─────────────────────────────────────────────────────────
+// Suggestions only. Task titles/dates/priority/company name are sent to
+// Gemini via /api/ai (never notes); nothing changes in HubSpot until a
+// suggestion is explicitly accepted here.
+function AiAssistant({ tasks, onSetHigh, onComplete, onError }) {
+  const [busy, setBusy] = useState(null);
+  const [result, setResult] = useState(null);
+  const [checked, setChecked] = useState(() => new Set());
+  const [applying, setApplying] = useState(false);
+  const byId = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
+
+  async function run(mode) {
+    setBusy(mode); setResult(null); onError('');
+    try {
+      const payload = tasks.map((t) => ({ id: t.id, subject: t.subject, dueAt: t.dueAt, priority: t.priority, status: t.status, companies: t.companies }));
+      const res = await fetch(`/api/ai/tasks/${mode}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tasks: payload }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+      setResult(data);
+      if (mode === 'cleanup') {
+        // Pre-check what's safe to close: stale/vague items, and all but the first of each duplicate set.
+        const pre = new Set();
+        for (const g of data.groups) g.ids.forEach((id, i) => { if (g.kind !== 'duplicate' || i > 0) pre.add(id); });
+        setChecked(pre);
+      }
+    } catch (e) { onError(e.message); } finally { setBusy(null); }
+  }
+
+  const dismissRanked = (id) => setResult((r) => ({ ...r, ranked: r.ranked.filter((x) => x.id !== id) }));
+  const toggle = (id) => setChecked((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+
+  async function completeChecked() {
+    const ids = [...checked].filter((id) => byId.has(id));
+    if (!ids.length || applying) return;
+    if (!window.confirm(`Mark ${ids.length} task${ids.length === 1 ? '' : 's'} complete in HubSpot?`)) return;
+    setApplying(true);
+    const failed = await onComplete(ids);
+    setApplying(false);
+    const done = new Set(ids.filter((id) => !failed.includes(id)));
+    setResult((r) => ({ ...r, groups: r.groups.map((g) => ({ ...g, ids: g.ids.filter((id) => !done.has(id)) })).filter((g) => g.ids.length) }));
+    setChecked(new Set(failed));
+  }
+
+  const KIND = { duplicate: 'Duplicates', stale: 'Probably stale', vague: 'Too vague to act on' };
+  return (
+    <div className="bg-white border border-neutral-200 rounded-lg shadow-sm p-3 space-y-3">
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span className="font-semibold text-neutral-700">AI assistant</span>
+        <button type="button" className="px-3 py-1 rounded border border-neutral-300 hover:bg-neutral-100 disabled:opacity-50" disabled={!!busy || !tasks.length} onClick={() => run('prioritize')}>
+          {busy === 'prioritize' ? 'Thinking…' : 'Suggest priorities'}
+        </button>
+        <button type="button" className="px-3 py-1 rounded border border-neutral-300 hover:bg-neutral-100 disabled:opacity-50" disabled={!!busy || !tasks.length} onClick={() => run('cleanup')}>
+          {busy === 'cleanup' ? 'Reviewing…' : 'Find stale & duplicates'}
+        </button>
+        <span className="text-xs text-neutral-400">Sends task titles, dates, priority and company names only — never notes. Nothing changes until you accept.</span>
+        {result && <button type="button" className="ml-auto text-xs text-neutral-500 hover:underline" onClick={() => setResult(null)}>Close</button>}
+      </div>
+
+      {result?.mode === 'prioritize' && (
+        <div className="space-y-2">
+          {result.overview && <p className="text-sm text-neutral-700">{result.overview}</p>}
+          <ol className="space-y-1">
+            {result.ranked.map((r, i) => {
+              const t = byId.get(r.id);
+              if (!t) return null;
+              return (
+                <li key={r.id} className="flex items-start gap-2 text-sm border border-neutral-100 rounded px-2 py-1.5">
+                  <span className="text-neutral-400 w-5 shrink-0">{i + 1}.</span>
+                  <div className="flex-1 min-w-0">
+                    <div className="text-neutral-900">{t.priority === 'HIGH' && <span className="text-red-600 font-bold mr-1">!</span>}{t.subject}{t.companies[0] && <span className="text-xs text-primary-700 ml-2">{t.companies[0].name}</span>}</div>
+                    <div className="text-xs text-neutral-500">{r.reason}</div>
+                  </div>
+                  {t.priority !== 'HIGH' && <button type="button" className="text-[11px] px-1.5 py-0.5 rounded border border-neutral-300 hover:bg-neutral-100 shrink-0" onClick={() => onSetHigh(t.id)}>Mark high priority</button>}
+                  <button type="button" className="text-[11px] text-neutral-400 hover:underline shrink-0" onClick={() => dismissRanked(r.id)}>Dismiss</button>
+                </li>
+              );
+            })}
+          </ol>
+          <p className="text-xs text-neutral-400">Looked at {result.analyzed} tasks.</p>
+        </div>
+      )}
+
+      {result?.mode === 'cleanup' && (
+        <div className="space-y-3">
+          {result.groups.length === 0 && <p className="text-sm text-neutral-600">Nothing obviously stale or duplicated (looked at {result.analyzed} tasks).</p>}
+          {Object.keys(KIND).map((kind) => {
+            const groups = result.groups.filter((g) => g.kind === kind);
+            if (!groups.length) return null;
+            return (
+              <div key={kind}>
+                <h3 className="text-xs font-semibold text-neutral-500 uppercase tracking-wide mb-1">{KIND[kind]}</h3>
+                {groups.map((g, gi) => (
+                  <div key={gi} className="border border-neutral-100 rounded px-2 py-1.5 mb-1">
+                    <div className="text-xs text-neutral-500 mb-1">{g.reason}</div>
+                    {g.ids.map((id) => {
+                      const t = byId.get(id);
+                      return t && (
+                        <label key={id} className="flex items-start gap-2 text-sm cursor-pointer">
+                          <input type="checkbox" className="mt-1" checked={checked.has(id)} onChange={() => toggle(id)} />
+                          <span>{t.subject}{t.companies[0] && <span className="text-xs text-primary-700 ml-2">{t.companies[0].name}</span>}
+                            {t.dueAt && <span className="text-xs text-neutral-400 ml-2">due {toInput(new Date(t.dueAt))}</span>}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
+            );
+          })}
+          {result.groups.length > 0 && (
+            <div className="flex items-center gap-3 text-xs">
+              <button type="button" className="btn-primary text-xs" disabled={!checked.size || applying} onClick={completeChecked}>{applying ? 'Completing…' : `Complete checked (${checked.size})`}</button>
+              <span className="text-neutral-400">For duplicates the first task is left unchecked so you keep one.</span>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ── page ─────────────────────────────────────────────────────────────────
 const BUCKETS = [
   { key: 'high', label: 'High priority', color: 'text-red-700' },
@@ -425,6 +546,24 @@ export default function Tasks() {
     } catch (e) { setError(e.message); } finally { setBulkBusy(false); }
   }
 
+  async function setHigh(id) {
+    const prev = tasks.find((t) => t.id === id);
+    replaceTask({ ...prev, priority: 'HIGH' });
+    try { await api(`/${id}`, { method: 'PATCH', body: { priority: 'HIGH' } }); }
+    catch (e) { replaceTask(prev); setError(e.message); }
+  }
+
+  /** Completes tasks via the batch endpoint; returns the ids that failed. */
+  async function completeIds(ids) {
+    try {
+      const r = await api('/bulk-complete', { method: 'POST', body: { ids } });
+      const done = new Set(r.completed);
+      setTasks((prev) => prev.map((t) => (done.has(t.id) ? { ...t, status: 'COMPLETED' } : t)));
+      if (r.failed.length) setError(`${r.completed.length} completed, ${r.failed.length} failed — they're still checked so you can retry.`);
+      return r.failed;
+    } catch (e) { setError(e.message); return ids; }
+  }
+
   const pills = [...BUCKETS.filter((b) => grouped[b.key].length > 0).map((b) => ({ key: b.key, label: b.label, n: grouped[b.key].length, color: b.color })),
     { key: 'report', label: 'Reporting', n: null, color: 'text-neutral-600' }];
 
@@ -470,6 +609,8 @@ export default function Tasks() {
       </div>
 
       {loading && tasks.length === 0 && <div className="text-sm text-neutral-500">Pulling tasks from HubSpot (about 5 seconds)…</div>}
+
+      <AiAssistant tasks={visible} onSetHigh={setHigh} onComplete={completeIds} onError={setError} />
 
       {BUCKETS.map((b) => grouped[b.key].length > 0 && (
         <section key={b.key} id={`tasks-${b.key}`} className="bg-white border border-neutral-200 rounded-lg shadow-sm scroll-mt-4">
