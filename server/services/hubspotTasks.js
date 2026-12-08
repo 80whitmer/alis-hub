@@ -111,12 +111,12 @@ async function getMyCompanies({ force = false } = {}) {
 }
 
 // ── Reading tasks ────────────────────────────────────────────────────────
-async function searchOpenTasks(filters) {
+async function searchOpenTasks(filters, statusFilter = { propertyName: 'hs_task_status', operator: 'NEQ', value: 'COMPLETED' }) {
   const out = [];
   let after;
   do {
     const res = await hs('POST', '/crm/v3/objects/tasks/search', {
-      filterGroups: [{ filters: [...filters, { propertyName: 'hs_task_status', operator: 'NEQ', value: 'COMPLETED' }] }],
+      filterGroups: [{ filters: [...filters, ...[].concat(statusFilter)] }],
       properties: TASK_PROPERTIES,
       sorts: [{ propertyName: 'hs_timestamp', direction: 'ASCENDING' }],
       limit: 100,
@@ -192,7 +192,58 @@ async function listOpenTasks() {
   const portalId = process.env.HUBSPOT_PORTAL_ID || null;
   const shaped = tasks.map((t) => shapeTask(t, assoc.get(t.id) || [], names, ownerId, portalId));
   shaped.sort((a, b) => (a.dueAt || '9999').localeCompare(b.dueAt || '9999'));
+  recordTaskSnapshot({ tasks: shaped });
   return { ownerId: String(ownerId), tasks: shaped };
+}
+
+// ── Reporting snapshots ──────────────────────────────────────────────────
+// One point per metric per day in kpi_metric_history (scope 'tasks') — same
+// "captured whenever the data is loaded" pattern as the Account Health
+// dashboard's reportables. Open/overdue come free from the task list we just
+// pulled; "closed" needs its own search (tasks completed in the last 7 days
+// on my accounts or owned by me), so it's best-effort and never blocks.
+const CLOSED_WINDOW_DAYS = 7;
+
+async function countRecentlyClosed() {
+  const ownerId = await getOwnerId();
+  const companies = await getMyCompanies();
+  const since = String(Date.now() - CLOSED_WINDOW_DAYS * 86400000);
+  const completed = [
+    { propertyName: 'hs_task_status', operator: 'EQ', value: 'COMPLETED' },
+    { propertyName: 'hs_lastmodifieddate', operator: 'GTE', value: since },
+  ];
+  const ids = new Set();
+  for (const batch of chunk(companies.map((c) => c.id), 100)) {
+    for (const t of await searchOpenTasks([{ propertyName: 'associations.company', operator: 'IN', values: batch }], completed)) ids.add(t.id);
+  }
+  for (const t of await searchOpenTasks([{ propertyName: 'hubspot_owner_id', operator: 'EQ', value: String(ownerId) }], completed)) ids.add(t.id);
+  return ids.size;
+}
+
+let lastSnapshotAt = 0;
+/** Records today's open / overdue / closed-last-7-days counts. Throttled to once per 10 minutes; never throws. */
+async function recordTaskSnapshot({ tasks }) {
+  if (Date.now() - lastSnapshotAt < 10 * 60 * 1000) return;
+  lastSnapshotAt = Date.now();
+  try {
+    const { recordKpiMetricSnapshots } = require('../db/database');
+    const startOfToday = new Date(); startOfToday.setHours(0, 0, 0, 0);
+    const rows = [
+      { scopeKey: 'portfolio', metricKey: 'tasksOpen', value: tasks.length },
+      { scopeKey: 'portfolio', metricKey: 'tasksOverdue', value: tasks.filter((t) => t.dueAt && new Date(t.dueAt) < startOfToday).length },
+    ];
+    try { rows.push({ scopeKey: 'portfolio', metricKey: 'tasksClosedLast7d', value: await countRecentlyClosed() }); }
+    catch (e) { console.warn('[tasks] closed-count snapshot skipped:', e.message); }
+    recordKpiMetricSnapshots('tasks', rows);
+  } catch (e) {
+    lastSnapshotAt = 0;
+    console.warn('[tasks] snapshot failed:', e.message);
+  }
+}
+
+/** For the Account Health refresh: pull the open list and record a snapshot. Never throws. */
+async function snapshotTasksNow() {
+  try { await listOpenTasks(); } catch (e) { console.warn('[tasks] snapshot pull failed:', e.message); }
 }
 
 // ── Writing tasks ────────────────────────────────────────────────────────
@@ -246,4 +297,22 @@ async function updateTask(id, fields) {
   return { id: res.body.id, properties: res.body.properties };
 }
 
-module.exports = { getMyCompanies, listOpenTasks, createTask, updateTask };
+/** Marks many tasks COMPLETED via HubSpot's batch update (100 a call). Returns { completed: [ids], failed: [ids] }. */
+async function completeTasks(ids) {
+  const completed = [];
+  const failed = [];
+  for (const batch of chunk(ids, 100)) {
+    const res = await hs('POST', '/crm/v3/objects/tasks/batch/update', {
+      inputs: batch.map((id) => ({ id, properties: { hs_task_status: 'COMPLETED' } })),
+    });
+    if (res.status === 200 || res.status === 207) {
+      const done = new Set((res.body.results || []).map((r) => String(r.id)));
+      for (const id of batch) (done.has(id) ? completed : failed).push(id);
+    } else {
+      failed.push(...batch);
+    }
+  }
+  return { completed, failed };
+}
+
+module.exports = { getMyCompanies, listOpenTasks, createTask, updateTask, completeTasks, snapshotTasksNow };

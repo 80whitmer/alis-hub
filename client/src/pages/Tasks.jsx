@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import TasksReport from '../components/TasksReport';
 
 /**
  * Tasks — fast-capture view of my HubSpot tasks. Open tasks on companies I'm
@@ -217,7 +218,7 @@ function CaptureBar({ companies, onCreated }) {
 }
 
 // ── one task row ─────────────────────────────────────────────────────────
-function TaskRow({ task, onChange, onError }) {
+function TaskRow({ task, onChange, onError, selectMode = false, selected = false, onToggleSelect }) {
   const [editing, setEditing] = useState(false);
   const [subject, setSubject] = useState(task.subject);
   const bodyText = useMemo(() => htmlToText(task.body), [task.body]);
@@ -262,8 +263,13 @@ function TaskRow({ task, onChange, onError }) {
   return (
     <li className="px-3 py-2 border-b border-neutral-100 last:border-0 group">
       <div className="flex items-start gap-3">
-        <input type="checkbox" className="mt-1 h-4 w-4 cursor-pointer" title="Mark complete"
-          onChange={() => patch({ status: 'COMPLETED' }, { status: 'COMPLETED' })} />
+        {selectMode ? (
+          <input type="checkbox" className="mt-1 h-4 w-4 cursor-pointer accent-primary-600" title="Select (shift-click for a range)"
+            checked={selected} onChange={() => {}} onClick={(e) => onToggleSelect(task.id, e.shiftKey)} />
+        ) : (
+          <input type="checkbox" className="mt-1 h-4 w-4 cursor-pointer" title="Mark complete"
+            onChange={() => patch({ status: 'COMPLETED' }, { status: 'COMPLETED' })} />
+        )}
         <div className="flex-1 min-w-0">
           <button type="button" className="text-left text-sm text-neutral-900 hover:text-primary-600" onClick={() => setEditing(!editing)}>
             {task.priority === 'HIGH' && <span className="text-red-600 font-bold mr-1">!</span>}
@@ -332,6 +338,11 @@ export default function Tasks() {
   const [showAll, setShowAll] = useState({});
   const BUCKET_CAP = 25;
   const recentRef = useRef([]);
+  const [collapsed, setCollapsed] = useState({ report: true });
+  const [selectMode, setSelectMode] = useState(false);
+  const [selected, setSelected] = useState(() => new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const lastClickedRef = useRef(null);
 
   const load = useCallback(async () => {
     setLoading(true); setError('');
@@ -365,6 +376,55 @@ export default function Tasks() {
     return g;
   }, [visible]);
 
+  const toggleCollapsed = (key) => setCollapsed((c) => ({ ...c, [key]: !c[key] }));
+
+  function jumpTo(key) {
+    setCollapsed((c) => ({ ...c, [key]: false }));
+    // Wait a tick so a just-expanded section has its height before scrolling.
+    setTimeout(() => document.getElementById(`tasks-${key}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 30);
+  }
+
+  // Selection is always limited to what's currently visible, so a filter
+  // change can never leave hidden tasks in a bulk-complete.
+  const overdueIds = useMemo(() => grouped.overdue.map((t) => t.id), [grouped.overdue]);
+  const selectedIds = useMemo(() => overdueIds.filter((id) => selected.has(id)), [overdueIds, selected]);
+
+  function toggleSelect(id, shift) {
+    const shown = showAll.overdue ? overdueIds : overdueIds.slice(0, BUCKET_CAP);
+    setSelected((prev) => {
+      const next = new Set(prev);
+      const last = lastClickedRef.current;
+      if (shift && last && shown.includes(last) && shown.includes(id)) {
+        const [a, b] = [shown.indexOf(last), shown.indexOf(id)].sort((x, y) => x - y);
+        const turnOn = !prev.has(id);
+        for (const rid of shown.slice(a, b + 1)) (turnOn ? next.add(rid) : next.delete(rid));
+      } else if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+    lastClickedRef.current = id;
+  }
+
+  function exitSelectMode() { setSelectMode(false); setSelected(new Set()); lastClickedRef.current = null; }
+
+  async function bulkComplete() {
+    const ids = selectedIds;
+    if (!ids.length || bulkBusy) return;
+    if (!window.confirm(`Mark ${ids.length} overdue task${ids.length === 1 ? '' : 's'} complete in HubSpot?`)) return;
+    setBulkBusy(true); setError('');
+    try {
+      const r = await api('/bulk-complete', { method: 'POST', body: { ids } });
+      const done = new Set(r.completed);
+      setTasks((prev) => prev.map((t) => (done.has(t.id) ? { ...t, status: 'COMPLETED' } : t)));
+      if (r.failed.length) {
+        setSelected(new Set(r.failed));
+        setError(`${r.completed.length} completed, ${r.failed.length} failed — they're still selected so you can retry.`);
+      } else exitSelectMode();
+    } catch (e) { setError(e.message); } finally { setBulkBusy(false); }
+  }
+
+  const pills = [...BUCKETS.filter((b) => grouped[b.key].length > 0).map((b) => ({ key: b.key, label: b.label, n: grouped[b.key].length, color: b.color })),
+    { key: 'report', label: 'Reporting', n: null, color: 'text-neutral-600' }];
+
   return (
     <div className="max-w-5xl mx-auto space-y-5">
       <div className="flex items-end justify-between">
@@ -387,15 +447,52 @@ export default function Tasks() {
         <span className="ml-auto text-neutral-500">{visible.length} open</span>
       </div>
 
+      <div className="flex flex-wrap gap-2 -mt-2">
+        {pills.map((p) => (
+          <button type="button" key={p.key} onClick={() => jumpTo(p.key)}
+            className={`text-xs px-3 py-1 rounded-full border border-neutral-300 bg-white hover:bg-neutral-100 ${p.color}`}>
+            {p.label}{p.n != null && <span className="text-neutral-400 ml-1">{p.n}</span>}
+          </button>
+        ))}
+      </div>
+
       {loading && tasks.length === 0 && <div className="text-sm text-neutral-500">Pulling tasks from HubSpot (about 5 seconds)…</div>}
 
       {BUCKETS.map((b) => grouped[b.key].length > 0 && (
-        <section key={b.key} className="bg-white border border-neutral-200 rounded-lg shadow-sm">
-          <h2 className={`px-3 py-2 text-sm font-semibold border-b border-neutral-200 ${b.color}`}>{b.label} <span className="text-neutral-400 font-normal">({grouped[b.key].length})</span></h2>
-          <ul>
-            {(showAll[b.key] ? grouped[b.key] : grouped[b.key].slice(0, BUCKET_CAP)).map((t) => <TaskRow key={t.id} task={t} onChange={replaceTask} onError={setError} />)}
-          </ul>
-          {grouped[b.key].length > BUCKET_CAP && (
+        <section key={b.key} id={`tasks-${b.key}`} className="bg-white border border-neutral-200 rounded-lg shadow-sm scroll-mt-4">
+          <div className={`flex items-center gap-3 px-3 py-2 ${collapsed[b.key] ? '' : 'border-b border-neutral-200'}`}>
+            <button type="button" className={`flex items-center gap-2 text-sm font-semibold ${b.color}`} onClick={() => toggleCollapsed(b.key)} aria-expanded={!collapsed[b.key]}>
+              <span className="text-xs text-neutral-400">{collapsed[b.key] ? '▶' : '▼'}</span>
+              {b.label} <span className="text-neutral-400 font-normal">({grouped[b.key].length})</span>
+            </button>
+            {b.key === 'overdue' && !collapsed.overdue && (
+              <div className="ml-auto flex items-center gap-3 text-xs">
+                {selectMode ? (
+                  <>
+                    <label className="flex items-center gap-1 text-neutral-600 cursor-pointer">
+                      <input type="checkbox" checked={selectedIds.length === overdueIds.length && overdueIds.length > 0}
+                        onChange={(e) => setSelected(e.target.checked ? new Set(overdueIds) : new Set())} />
+                      Select all {overdueIds.length}
+                    </label>
+                    <span className="text-neutral-500">{selectedIds.length} selected</span>
+                    <button type="button" className="btn-primary text-xs" disabled={!selectedIds.length || bulkBusy} onClick={bulkComplete}>
+                      {bulkBusy ? 'Completing…' : `Complete selected (${selectedIds.length})`}
+                    </button>
+                    <button type="button" className="text-neutral-600 hover:underline" onClick={exitSelectMode} disabled={bulkBusy}>Cancel</button>
+                  </>
+                ) : (
+                  <button type="button" className="px-2 py-1 rounded border border-neutral-300 text-neutral-700 hover:bg-neutral-100" onClick={() => setSelectMode(true)}>Select</button>
+                )}
+              </div>
+            )}
+          </div>
+          {!collapsed[b.key] && <ul>
+            {(showAll[b.key] ? grouped[b.key] : grouped[b.key].slice(0, BUCKET_CAP)).map((t) => (
+              <TaskRow key={t.id} task={t} onChange={replaceTask} onError={setError}
+                selectMode={b.key === 'overdue' && selectMode} selected={selected.has(t.id)} onToggleSelect={toggleSelect} />
+            ))}
+          </ul>}
+          {!collapsed[b.key] && grouped[b.key].length > BUCKET_CAP && (
             <button type="button" className="w-full text-xs text-primary-600 py-2 border-t border-neutral-100 hover:bg-neutral-50"
               onClick={() => setShowAll({ ...showAll, [b.key]: !showAll[b.key] })}>
               {showAll[b.key] ? `Show first ${BUCKET_CAP} only` : `Show all ${grouped[b.key].length}`}
@@ -405,6 +502,16 @@ export default function Tasks() {
       ))}
 
       {!loading && visible.length === 0 && !error && <div className="text-sm text-neutral-500">No open tasks. Add one above.</div>}
+
+      <section id="tasks-report" className="bg-white border border-neutral-200 rounded-lg shadow-sm scroll-mt-4">
+        <div className={`px-3 py-2 ${collapsed.report ? '' : 'border-b border-neutral-200'}`}>
+          <button type="button" className="flex items-center gap-2 text-sm font-semibold text-neutral-700" onClick={() => toggleCollapsed('report')} aria-expanded={!collapsed.report}>
+            <span className="text-xs text-neutral-400">{collapsed.report ? '▶' : '▼'}</span>
+            Tasks reporting <span className="text-neutral-400 font-normal">— open, overdue and closed over time</span>
+          </button>
+        </div>
+        {!collapsed.report && <div className="p-4"><TasksReport /></div>}
+      </section>
     </div>
   );
 }

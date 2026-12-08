@@ -527,6 +527,11 @@ router.post('/refresh', async (req, res) => {
     recordKpiMetricSnapshots('account_health', tierRows);
     recordTierKpis('account_health', freshAccounts);
 
+    // Tasks reportable — records today's open/overdue/closed counts into
+    // kpi_metric_history (scope 'tasks'). Fire-and-forget: a HubSpot hiccup
+    // here must never fail or slow the dashboard refresh.
+    require('../services/hubspotTasks').snapshotTasksNow();
+
     res.json({
       refreshedAt: new Date().toISOString(),
       companyCount: companies.length,
