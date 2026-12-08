@@ -27,6 +27,43 @@ async function navigateToBillingSettings(page, billingSettingsUrl) {
 }
 
 /**
+ * Switch the Billing Settings page to a payer tab (Private, Medicaid, Insurance,
+ * "City of Virginia Beach", ...) and land on its Revenue pane. Payer tabs are the
+ * links to /Tabs/Accounts/{payerId} (same discovery accountGlPage.getPayerAccountId uses).
+ */
+async function selectPayerTab(page, payerName) {
+  const want = String(payerName || 'Private').trim().toLowerCase();
+  await page.waitForSelector('a[href*="/Tabs/Accounts/"]', { timeout: 45000 }).catch(() => {});
+  const tabs = page.locator('a[href*="/Tabs/Accounts/"]');
+  const info = await tabs.evaluateAll((els) =>
+    els.map((a) => ({ text: a.textContent.trim(), href: a.getAttribute('href') }))
+  );
+  const idx = info.findIndex((l) => l.text.toLowerCase() === want && /\/Tabs\/Accounts\/\d+$/.test(l.href));
+  if (idx === -1) {
+    throw new Error(
+      `Payer tab "${payerName}" not found on this community's Billing Settings. Tabs seen: ` +
+      (info.filter((l) => /\/Tabs\/Accounts\/\d+$/.test(l.href)).map((l) => l.text).join(', ') || '(none)')
+    );
+  }
+  const tab = tabs.nth(idx);
+  const alreadyActive = await tab.evaluate((a) => a.classList.contains('mt-isActive'));
+  if (!alreadyActive) {
+    await tab.click({ timeout: 8000 }).catch(() => tab.click({ force: true }));
+    await page.waitForLoadState('networkidle').catch(() => {});
+    await page.waitForTimeout(1500);
+  }
+
+  // Make sure the Revenue sidebar section is showing (billing items live there).
+  const revenueLink = page.locator('a:has-text("Revenue")').first();
+  if (await revenueLink.isVisible().catch(() => false)) {
+    await revenueLink.click().catch(() => {});
+    await page.waitForLoadState('networkidle').catch(() => {});
+    await page.waitForTimeout(1000);
+  }
+  return true;
+}
+
+/**
  * Find a billing item by name and return the row element
  * The table structure is: Name column contains item name in a <p> tag
  */
@@ -579,7 +616,22 @@ async function closeDetailView(page) {
   }
 }
 
+/** payers may be an array or a comma/newline-separated string; blank => ['Private']. De-duplicated. */
+function normalizePayers(payers) {
+  const list = (Array.isArray(payers) ? payers : String(payers || '').split(/[,\n]/))
+    .map((p) => String(p).trim())
+    .filter(Boolean);
+  const uniq = [...new Set(list.map((p) => p.toLowerCase()))].map((l) => list.find((p) => p.toLowerCase() === l));
+  return uniq.length ? uniq : ['Private'];
+}
+
+/** Item key shown/tracked per row: plain name for a single payer, "Name [Payer]" when several. */
+const glItemKey = (name, payer, payers) => (payers.length > 1 ? `${name} [${payer}]` : name);
+
 module.exports = {
+  selectPayerTab,
+  normalizePayers,
+  glItemKey,
   navigateToBillingSettings,
   findBillingItem,
   updateGLAccount,

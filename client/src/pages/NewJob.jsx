@@ -440,6 +440,21 @@ export default function NewJob() {
               <p className="input-help">Full URL to the billing settings page</p>
             </div>
 
+            {/* Payer types */}
+            <div className="input-group">
+              <label className="input-label">Payer Types</label>
+              <input
+                type="text"
+                placeholder="Private"
+                value={formData.payers ?? ''}
+                onChange={(e) => handleFormChange('payers', e.target.value)}
+              />
+              <p className="input-help">
+                Payer tabs on Billing Settings, comma-separated (e.g. Private, Medicaid, City of Virginia Beach).
+                Blank = Private. The same items are applied on each payer's tab.
+              </p>
+            </div>
+
             {/* Sync date */}
             <div className="input-group">
               <label className="input-label">Sync Date</label>

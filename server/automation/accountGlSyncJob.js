@@ -2,6 +2,7 @@ const path = require('path');
 const fs = require('fs');
 const { newPage, ensureLoggedIn } = require('./playwright/browser');
 const { getPayerAccountId, syncAccountBucket, BUCKET_TAB } = require('./playwright/accountGlPage');
+const { normalizePayers } = require('./playwright/billingPage');
 const { getCommunities } = require('../services/alisApiClient');
 const { setJobStatus, setItemStatus, syncJobItems } = require('../db/database');
 const { broadcast } = require('../api/broadcaster');
@@ -18,7 +19,10 @@ const norm = (n) => String(n || '').replace(/[‘’]/g, "'").replace(/[.\s]+/g,
  *  - only codes listed in oldCodes are migrated; any other code in the history is reported, never touched.
  *  - history already clean => 'clean', safe to re-run.
  *
- * payload: { companyHost, syncDate:'MM/DD/YYYY', dryRun?:true,
+ * Payer types: `payers: ['Private','Medicaid']` at top level or per community (default Private);
+ * each payer tab runs the same bucket list. Legacy per-community `payer:'X'` still works.
+ *
+ * payload: { companyHost, syncDate:'MM/DD/YYYY', dryRun?:true, payers?:[...],
  *   defaultOldCodes?: { 'Primary Deposit':['109500'], 'Undeposited Funds':['121003','109500'] },
  *   communities:[{ name, communityId?, payer?:'Private',
  *     buckets:[{ bucket:'Primary Deposit', gl_new:'100227', oldCodes?:[...] }] }] }
@@ -37,7 +41,16 @@ async function runAccountGlSyncJob(jobId, payload) {
     }
   }
 
-  const items = communities.flatMap((c) => (c.buckets || []).map((b) => ({ c, b, key: `${c.name} - ${b.bucket}` })));
+  // Payer types: per-community `payers` (or legacy `payer`) > top-level `payers` > ['Private'].
+  // Each payer tab repeats the community's bucket list. Key stays "Community - Bucket" for a
+  // single payer; becomes "Community [Payer] - Bucket" when a community has several.
+  const items = communities.flatMap((c) => {
+    const payers = normalizePayers(c.payers || c.payer || payload.payers);
+    return payers.flatMap((payer) => (c.buckets || []).map((b) => ({
+      c, b, payer,
+      key: payers.length > 1 ? `${c.name} [${payer}] - ${b.bucket}` : `${c.name} - ${b.bucket}`,
+    })));
+  });
   syncJobItems(jobId, items.map((i) => i.key));
   setJobStatus(jobId, 'running');
   emit('job_start', { jobId, total: items.length, dryRun });
@@ -73,13 +86,12 @@ async function runAccountGlSyncJob(jobId, payload) {
 
   const tally = { migrated: 0, 'dry-run': 0, clean: 0, failed: 0 };
   const payerCache = {};
-  for (const { c, b, key } of items) {
+  for (const { c, b, key, payer } of items) {
     setItemStatus(jobId, key, 'running');
     emit('item_start', { name: key });
     try {
       if (c.ambiguous) throw new Error(`Community name "${c.name}" matches more than one ALIS community (${c.ambiguous}) - set communityId in the payload`);
       if (!c.communityId) throw new Error(`Community "${c.name}" not found on host "${companyHost}"`);
-      const payer = c.payer || 'Private';
       const pk = `${c.communityId}|${payer}`;
       payerCache[pk] = payerCache[pk] || await getPayerAccountId(page, companyHost, c.communityId, payer);
       const oldCodes = (b.oldCodes || defaultOldCodes[b.bucket] || []).map(String);

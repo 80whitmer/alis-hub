@@ -1,6 +1,6 @@
 const { newPage, ensureLoggedIn }          = require('./playwright/browser');
 const { createCommunity, setCrmId }        = require('./playwright/communityPage');
-const { navigateToBillingSettings, updateGLAccount, closeDetailView } = require('./playwright/billingPage');
+const { navigateToBillingSettings, updateGLAccount, closeDetailView, selectPayerTab, normalizePayers, glItemKey } = require('./playwright/billingPage');
 const { captureResidentSettings, applyResidentSettings } = require('./playwright/residentSettingsPage');
 const { navigateToCareSettings, setCareItemAssistanceLevel, setCareItemReportingLabel } = require('./playwright/carePage');
 const { listCurrentResidents, moveOutResident, nameKey } = require('./playwright/residentMoveOutPage');
@@ -186,11 +186,15 @@ async function runTemplateJob(jobId, template, payload) {
  * Run the sync-gl-accounts job
  * Emits SSE events: item_start | item_done | item_fail | job_done
  */
-async function runSyncGLAccountsJob(jobId, { communityName, billingSettingsUrl, syncDate, items }) {
+async function runSyncGLAccountsJob(jobId, { communityName, billingSettingsUrl, syncDate, items, payers: rawPayers }) {
   const emit = (event, data) => broadcast(jobId, event, data);
 
+  // Payer types (tabs on Billing Settings). Default ['Private']; each payer repeats the same item list.
+  const payers = normalizePayers(rawPayers);
+  const total = items.length * payers.length;
+
   setJobStatus(jobId, 'running');
-  emit('job_start', { jobId, total: items.length, community: communityName });
+  emit('job_start', { jobId, total, community: communityName, payers });
 
   let page;
   try {
@@ -205,19 +209,34 @@ async function runSyncGLAccountsJob(jobId, { communityName, billingSettingsUrl, 
     return;
   }
 
-  // Filter out skipped items
-  const activeItems = items.filter(item => item.gl_new && item.gl_new !== '?');
-
   let successCount = 0;
   let failureCount = 0;
 
-  for (const item of items) {
-    const { name, gl_old, gl_new, disc1_old, disc1_new, disc2_old, disc2_new, gl_old_exact } = item;
+  for (const payer of payers) {
+   // Switch to this payer's tab. A missing tab fails that payer's items, not the whole job.
+   let tabError = null;
+   try {
+     await selectPayerTab(page, payer);
+   } catch (err) {
+     tabError = err.message;
+   }
+
+   for (const item of items) {
+    const { gl_old, gl_new, disc1_old, disc1_new, disc2_old, disc2_new, gl_old_exact } = item;
+    const itemName = item.name;
+    const name = glItemKey(itemName, payer, payers); // tracked/displayed key
 
     // Skip items without new GL value
     if (!gl_new || gl_new === '?') {
       setItemStatus(jobId, name, 'skipped');
       emit('item_done', { name, status: 'skipped' });
+      continue;
+    }
+
+    if (tabError) {
+      setItemStatus(jobId, name, 'failed', tabError);
+      emit('item_fail', { name, error: tabError });
+      failureCount++;
       continue;
     }
 
@@ -228,7 +247,7 @@ async function runSyncGLAccountsJob(jobId, { communityName, billingSettingsUrl, 
       // Update the GL account mapping
       await updateGLAccount(
         page,
-        name,
+        itemName,
         gl_old,
         gl_new,
         {
@@ -258,6 +277,7 @@ async function runSyncGLAccountsJob(jobId, { communityName, billingSettingsUrl, 
       emit('item_fail', { name, error: err.message });
       failureCount++;
     }
+   }
   }
 
   await page.context().close().catch(() => {});
@@ -266,10 +286,11 @@ async function runSyncGLAccountsJob(jobId, { communityName, billingSettingsUrl, 
     jobId,
     community: communityName,
     syncDate,
-    total: items.length,
+    payers,
+    total,
     updated: successCount,
     failed: failureCount,
-    skipped: items.length - successCount - failureCount,
+    skipped: total - successCount - failureCount,
   };
 
   setJobStatus(jobId, 'done');

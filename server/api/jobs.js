@@ -4,6 +4,7 @@ const { v4: uuidv4 } = require('uuid');
 const { createJob, getJob, listJobs, deleteJob, cancelJob, pauseJob, resumeJob, getGLSyncDetails } = require('../db/database');
 const { loadTemplates, getTemplate } = require('../automation/templates-loader');
 const { runTemplateJob } = require('../automation/jobs');
+const { normalizePayers, glItemKey } = require('../automation/playwright/billingPage');
 
 // ═══════════════════════════════════════════════════════════════════
 // HELPERS
@@ -159,6 +160,13 @@ router.post('/create', (req, res) => {
       // handler backfills its item (via syncJobItems) once it knows the label,
       // rather than leaving a nameless row stuck at pending.
       itemsToTrack = payload.communities.filter((c) => c?.name);
+    } else if (templateId === 'sync-gl-accounts' && Array.isArray(payload.items)) {
+      // One row per item x payer tab (plain item name when only one payer).
+      const payers = normalizePayers(payload.payers);
+      itemsToTrack = payers.flatMap((p) =>
+        payload.items.map((i) => ({ ...i, name: glItemKey(i.name, p, payers) }))
+      );
+      itemCount = itemsToTrack.length;
     } else if (payload.items) {
       itemCount = payload.items.length;
       itemsToTrack = payload.items;
