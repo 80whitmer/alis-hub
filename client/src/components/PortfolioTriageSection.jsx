@@ -12,6 +12,17 @@ const PRIORITY_STYLE = {
   LOW: 'bg-neutral-50 text-neutral-600 border-neutral-200',
 };
 const PAGE = 100;
+const RANK = { HIGH: 3, MEDIUM: 2, LOW: 1 };
+// Sort accessors per column. Age is days open; a missing age sorts as the youngest.
+const SORTS = {
+  priority: (r) => RANK[r.priority] || 0,
+  account: (r) => (r.company || '').toLowerCase(),
+  ticket: (r) => (r.subject || '').toLowerCase(),
+  age: (r) => (r.daysOpen == null ? -1 : r.daysOpen),
+  why: (r) => (r.reason || '').toLowerCase(),
+};
+// First click puts the "most" first (oldest age, highest priority); text columns start A to Z.
+const FIRST_DIR = { priority: 'desc', age: 'desc', account: 'asc', ticket: 'asc', why: 'asc' };
 
 export default function PortfolioTriageSection({ onOpenAccount }) {
   const [data, setData] = useState(null);
@@ -22,6 +33,7 @@ export default function PortfolioTriageSection({ onOpenAccount }) {
   const [search, setSearch] = useState('');
   const [limit, setLimit] = useState(PAGE);
   const [checked, setChecked] = useState(() => new Set());
+  const [sort, setSort] = useState(null); // { key, dir } or null for the server's order
 
   const load = useCallback(async () => {
     try {
@@ -46,9 +58,32 @@ export default function PortfolioTriageSection({ onOpenAccount }) {
 
   const rows = useMemo(() => {
     const needle = search.trim().toLowerCase();
-    return (data?.results || []).filter((r) => (filter === 'ALL' || r.priority === filter)
+    const list = (data?.results || []).filter((r) => (filter === 'ALL' || r.priority === filter)
       && (!needle || r.subject.toLowerCase().includes(needle) || r.company.toLowerCase().includes(needle)));
-  }, [data, filter, search]);
+    if (!sort) return list;
+    const get = SORTS[sort.key];
+    const sign = sort.dir === 'asc' ? 1 : -1;
+    return [...list].sort((a, b) => {
+      const x = get(a); const y = get(b);
+      return (x < y ? -1 : x > y ? 1 : 0) * sign;
+    });
+  }, [data, filter, search, sort]);
+
+  // Click a header: first click sorts that column, second reverses it, third returns to the default order.
+  const clickSort = (key) => {
+    setLimit(PAGE);
+    setSort((s) => {
+      if (!s || s.key !== key) return { key, dir: FIRST_DIR[key] };
+      if (s.dir === FIRST_DIR[key]) return { key, dir: s.dir === 'asc' ? 'desc' : 'asc' };
+      return null;
+    });
+  };
+  const Th = ({ k, className = 'py-1', children }) => (
+    <th className={`${className} cursor-pointer select-none hover:text-neutral-800`} onClick={() => clickSort(k)}
+      aria-sort={sort?.key === k ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'} title="Click to sort">
+      {children}<span className={sort?.key === k ? 'text-primary-600' : 'text-neutral-300'}> {sort?.key === k ? (sort.dir === 'asc' ? '▲' : '▼') : '↕'}</span>
+    </th>
+  );
 
   const counts = useMemo(() => {
     const c = { ALL: 0, HIGH: 0, MEDIUM: 0, LOW: 0 };
@@ -113,7 +148,7 @@ export default function PortfolioTriageSection({ onOpenAccount }) {
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-left text-xs uppercase text-neutral-500">
-                  <th className="py-1 w-6" /><th className="py-1">Priority</th><th className="py-1">Account</th><th className="py-1">Ticket</th><th className="py-1 text-right">Age</th><th className="py-1 pl-3">Why / next step</th>
+                  <th className="py-1 w-6" /><Th k="priority">Priority</Th><Th k="account">Account</Th><Th k="ticket">Ticket</Th><Th k="age" className="py-1 text-right">Age</Th><Th k="why" className="py-1 pl-3">Why / next step</Th>
                 </tr>
               </thead>
               <tbody>
