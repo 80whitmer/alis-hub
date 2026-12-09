@@ -831,7 +831,7 @@ export default function Tasks() {
 
       {error && <div className="text-sm text-red-700 bg-red-50 border border-red-200 rounded p-3">{error}</div>}
 
-      <div className="relative flex items-center gap-4 text-sm">
+      <div className="relative flex items-center gap-4 text-sm bg-white border border-neutral-200 rounded-lg shadow-sm p-3">
         <MarginButterfly label="Filter" />
         <input className="flex-1 min-w-[20rem] bg-amber-50 border border-amber-300 rounded px-3 py-2 text-base focus:outline-none focus:ring-2 focus:ring-amber-400 focus:bg-white" placeholder="Filter by task or company…" value={search} onChange={(e) => setSearch(e.target.value)} />
         <label className="flex items-center gap-1 text-neutral-600"><input type="checkbox" checked={mineOnly} onChange={(e) => setMineOnly(e.target.checked)} /> Assigned to me only</label>
