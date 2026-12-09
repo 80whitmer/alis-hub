@@ -385,7 +385,7 @@ const SectionSearchFilterContext = createContext(null);
 // hand-ordered) so a newly added section can't silently drift out of
 // order.
 const OVERVIEW_SECTIONS = [
-  { category: 'Accounts', items: ['Accounts', 'AM KPI', 'Churn & Upsell Signals', 'Communities by Tier', 'Companies by Tier', 'Health Score by Tier', 'Health Score Trend', 'Key Contacts', 'Onboarding', 'Portfolio Entitlements', 'Recurring Calls', 'Tier KPIs'].sort((a, b) => a.localeCompare(b)) },
+  { category: 'Accounts', items: ['Accounts', 'AM KPI', 'Churn & Upsell Signals', 'Communities by Tier', 'Companies by Tier', 'Data Completeness', 'Health Score by Tier', 'Health Score Trend', 'Key Contacts', 'Onboarding', 'Portfolio Entitlements', 'Portfolio Usage Audit', 'Recurring Calls', 'Tier KPIs'].sort((a, b) => a.localeCompare(b)) },
   { category: 'Financials', items: ['All Deals', 'ARR Added This Year', 'ARR by Tier', 'ARR Personally Closed', 'Community Revenue & Occupancy', 'Cost to Serve by Tier', 'Deals by Type'].sort((a, b) => a.localeCompare(b)) },
   { category: 'Tickets', items: ['Enhancement Requests', 'Enhancement Requests: Top 3', 'Task Activity', 'Ticket Activity', 'Ticket Triage (AI)', 'Ticket Volume by Client Tier', 'Tickets by Category Closed', 'Tickets by Category Open', 'Tickets: ALIS Internal', 'Tickets: Escalation'].sort((a, b) => a.localeCompare(b)) },
 ];

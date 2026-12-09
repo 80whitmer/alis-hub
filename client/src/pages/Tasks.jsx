@@ -783,6 +783,8 @@ export default function Tasks() {
   const destinations = [
     { key: 'ai', label: 'AI assistant' },
     ...BUCKETS.filter((b) => grouped[b.key].length > 0).map((b) => ({ key: b.key, label: b.label })),
+    { key: 'ai', label: 'AI assistant' },
+    { key: 'email', label: 'Client emails waiting on me' },
     { key: 'inbox', label: 'Meeting inbox' },
     { key: 'meeting', label: 'Meeting → tasks' },
     { key: 'report', label: 'Tasks reporting' },
