@@ -89,7 +89,7 @@ function TaskActivity() {
 }
 
 function TaskVolumeChart({ items }) {
-  const [shown, setShown] = useState({ open: true, opened: false, closed: false });
+  const [shown, setShown] = useState({ open: true, opened: true, closed: true });
   const data = useMemo(() => monthlySeries(items), [items]);
   const lines = VOLUME_LINES.filter((l) => shown[l.key]);
   return (
