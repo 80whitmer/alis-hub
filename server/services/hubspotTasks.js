@@ -343,8 +343,9 @@ const escapeHtml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
 /** Creates a note on a company (owned by me). Body is plain text; newlines become <br>. */
 async function createNote({ companyId, body }) {
   if (!companyId || !/^\d+$/.test(String(companyId))) throw badRequest('A company is required for a note');
-  const text = String(body || '').trim();
-  if (!text) throw badRequest('Note text is required');
+  const raw = String(body || '').trim();
+  if (!raw) throw badRequest('Note text is required');
+  const text = require('./ai/captureStyle').stampNote(raw);
   const ownerId = await getOwnerId();
   const res = await hs('POST', '/crm/v3/objects/notes', {
     properties: { hs_note_body: escapeHtml(text.slice(0, 5000)).replace(/\n/g, '<br>'), hs_timestamp: new Date().toISOString(), hubspot_owner_id: String(ownerId) },

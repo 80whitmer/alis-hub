@@ -25,7 +25,8 @@ function jiraStored() {
 
 function gmailStored() {
   const threads = db.listEmailThreads({ limit: 5000 });
-  return { threads: threads.length, accounts: new Set(threads.map((t) => t.companyId)).size, awaitingMyReply: threads.filter((t) => { const d = (Date.now() - new Date(t.lastAt).getTime()) / 86400000; return t.lastDirection === 'in' && d >= 2 && d <= 45; }).length };
+  const closed = db.getClosedEmailMap();
+  return { threads: threads.length, accounts: new Set(threads.map((t) => t.companyId)).size, awaitingMyReply: threads.filter((t) => { const d = (Date.now() - new Date(t.lastAt).getTime()) / 86400000; return t.lastDirection === 'in' && d >= 2 && d <= 45 && !db.isEmailClosed(t, closed); }).length };
 }
 
 // Which outside systems the hub can reach, and what the AI layer has been doing.
@@ -42,7 +43,7 @@ router.get('/', (req, res) => {
         { key: 'google', label: 'Google (Calendar + Drive, read-only)', connected: !!loadTokens() && grantedScopes().some((x) => x.endsWith('drive.readonly')), detail: loadTokens() ? `Granted: ${grantedScopes().map((x) => x.split('/').pop().replace('.readonly', '')).join(', ') || 'unknown'}` : 'Meeting-notes folder sweep', connectUrl: '/api/google/oauth/start' },
         { key: 'readai', label: 'Read AI', connected: readAi.isConnected(), detail: 'Meetings and transcripts via MCP, read-only', connectUrl: '/api/readai/oauth/start' },
         { key: 'atlassian', label: 'Atlassian (Jira, read-only)', connected: jira.conn.isConnected(), detail: `${jira.status().site} · projects ${jira.status().projects.join(', ')} · ODM request status per account`, connectUrl: '/api/atlassian/oauth/start' },
-        { key: 'gmail', label: 'Gmail (metadata only, read-only)', connected: gmail.hasScope(), detail: gmail.hasScope() ? 'Dates, direction and counts per account; no message bodies, nothing sent to AI' : 'Approve Gmail access with the Google link above (one re-consent covers all Google scopes)', connectUrl: '/api/google/oauth/start' },
+        { key: 'gmail', label: 'Gmail (metadata only, read-only)', connected: gmail.hasScope(), detail: gmail.hasScope() ? 'Dates, direction and counts per account; no message bodies. Subjects and company names go to Gemini only when you click Suggest with Gemini on the Tasks tab' : 'Approve Gmail access with the Google link above (one re-consent covers all Google scopes)', connectUrl: '/api/google/oauth/start' },
       ],
       sweep: {
         last: sweep.last, running: sweep.running, pending: sweep.pending.length, drive: sweep.drive, readAi: sweep.readAi,

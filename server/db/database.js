@@ -669,6 +669,20 @@ async function initDb() {
       PRIMARY KEY (thread_id, hubspot_company_id)
     );
     CREATE INDEX IF NOT EXISTS idx_email_threads_company ON email_threads (hubspot_company_id, last_at);
+    -- What I decided about each "waiting on me" email: 'closed' (hidden until a newer message arrives)
+    -- or 'task' (I made a follow-up). Local only; Gmail itself is never touched. Also the examples
+    -- Gemini learns from when asked to suggest which waiting threads can simply be closed.
+    CREATE TABLE IF NOT EXISTS email_triage (
+      thread_id          TEXT NOT NULL,
+      hubspot_company_id TEXT NOT NULL,
+      action             TEXT NOT NULL,
+      subject            TEXT,
+      company_name       TEXT,
+      days_waiting       INTEGER,
+      thread_last_at     TEXT,
+      decided_at         TEXT,
+      PRIMARY KEY (thread_id, hubspot_company_id)
+    );
     CREATE TABLE IF NOT EXISTS email_sweep_companies (
       hubspot_company_id TEXT PRIMARY KEY,
       swept_at           TEXT NOT NULL,
@@ -1311,6 +1325,41 @@ function listEmailThreads({ companyId = null, sinceIso = null, limit = 500 } = {
   if (companyId) { where.push('hubspot_company_id = ?'); params.push(String(companyId)); }
   if (sinceIso) { where.push('last_at >= ?'); params.push(sinceIso); }
   return queryAll(`SELECT * FROM email_threads ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY last_at DESC LIMIT ?`, [...params, limit]).map(emailRow);
+}
+
+function getEmailThread(threadId, companyId) {
+  const r = queryOne('SELECT * FROM email_threads WHERE thread_id = ? AND hubspot_company_id = ?', [String(threadId), String(companyId)]);
+  return r ? emailRow(r) : null;
+}
+
+/** Record decisions for threads: rows are {threadId, companyId, action:'closed'|'task', subject, companyName, daysWaiting, threadLastAt}. Latest decision wins. */
+function recordEmailTriage(rows) {
+  const at = new Date().toISOString();
+  for (const r of rows) {
+    run(`INSERT OR REPLACE INTO email_triage (thread_id, hubspot_company_id, action, subject, company_name, days_waiting, thread_last_at, decided_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [String(r.threadId), String(r.companyId), r.action, r.subject || null, r.companyName || null, r.daysWaiting ?? null, r.threadLastAt || null, at]);
+  }
+}
+
+/** Undo a close (only 'closed' rows; a 'task' decision is left alone). */
+function reopenEmailThreads(keys) {
+  for (const k of keys) run("DELETE FROM email_triage WHERE thread_id = ? AND hubspot_company_id = ? AND action = 'closed'", [String(k.threadId), String(k.companyId)]);
+}
+
+/** Map "threadId|companyId" -> the thread's last_at when it was closed. */
+function getClosedEmailMap() {
+  return new Map(queryAll("SELECT thread_id, hubspot_company_id, thread_last_at FROM email_triage WHERE action = 'closed'").map((r) => [`${r.thread_id}|${r.hubspot_company_id}`, r.thread_last_at || '']));
+}
+
+/** A closed thread stays hidden until a newer message arrives (its last_at moves past the one it was closed at). */
+function isEmailClosed(t, closedMap) {
+  const at = closedMap.get(`${t.threadId}|${t.companyId}`);
+  return at !== undefined && String(t.lastAt || '') <= at;
+}
+
+function listEmailTriage({ action = null, limit = 50 } = {}) {
+  return queryAll(`SELECT * FROM email_triage ${action ? 'WHERE action = ?' : ''} ORDER BY decided_at DESC LIMIT ?`, action ? [action, limit] : [limit])
+    .map((r) => ({ threadId: r.thread_id, companyId: r.hubspot_company_id, action: r.action, subject: r.subject, companyName: r.company_name, daysWaiting: r.days_waiting, decidedAt: r.decided_at }));
 }
 
 function markEmailCompanySwept(companyId, domains) {
@@ -2569,7 +2618,7 @@ function getTeamAmSnapshot(hubspotCompanyId) {
 }
 
 module.exports = {
-  listMeetingSweepIndex, listAccountSignalsBySource, deleteAccountSignal, hasAccountSignal, upsertEmailThread, getEmailThreadHistoryIds, listEmailThreads, markEmailCompanySwept, getEmailCompanySwept, getCompanyIdForHost, upsertJiraIssue, listJiraIssues, searchJiraIssues, listAnalyzedMeetingSweeps, upsertAccountSignal, listAccountSignals, addCompanyDomain, listCompanyDomains, listKeyContactEmails, recordAiCall, summarizeAiCalls,
+  listMeetingSweepIndex, listAccountSignalsBySource, deleteAccountSignal, hasAccountSignal, upsertEmailThread, getEmailThreadHistoryIds, listEmailThreads, getEmailThread, recordEmailTriage, reopenEmailThreads, getClosedEmailMap, isEmailClosed, listEmailTriage, markEmailCompanySwept, getEmailCompanySwept, getCompanyIdForHost, upsertJiraIssue, listJiraIssues, searchJiraIssues, listAnalyzedMeetingSweeps, upsertAccountSignal, listAccountSignals, addCompanyDomain, listCompanyDomains, listKeyContactEmails, recordAiCall, summarizeAiCalls,
   getMeetingSweep, addMeetingSweep, listPendingMeetingSweeps, setMeetingSweepStatus, listMeetingSweepTitlesOnDate,
   initDb, getDb, createJob, getJob, listJobs, setJobStatus, setItemStatus,
   deleteJob, cancelJob, pauseJob, resumeJob, addGLSyncDetail, getGLSyncDetails,

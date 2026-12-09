@@ -141,7 +141,8 @@ function correspondenceStats(companyId) {
   const latest = (field) => threads.map((t) => t[field]).filter(Boolean).sort().pop() || null;
   const lastIn = latest('lastInboundAt');
   const lastOut = latest('lastOutboundAt');
-  const open = (t, dir, min) => t.lastDirection === dir && daysSince(t.lastAt) >= min && daysSince(t.lastAt) <= STALE_THREAD_DAYS;
+  const closed = db.getClosedEmailMap();
+  const open = (t, dir, min) => !db.isEmailClosed(t, closed) && t.lastDirection === dir && daysSince(t.lastAt) >= min && daysSince(t.lastAt) <= STALE_THREAD_DAYS;
   return {
     threadsLast90d: threads.filter((t) => daysSince(t.lastAt) <= 90).length,
     lastClientEmailDaysAgo: daysSince(lastIn),
