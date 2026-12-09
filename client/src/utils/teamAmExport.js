@@ -318,7 +318,7 @@ export async function exportTeamAmAccountsTable(rows) {
     { header: 'Open Tickets', key: 'openTickets', width: 12 },
     { header: 'Closed Tickets', key: 'closedTickets', width: 13 },
     { header: 'ARR', key: 'arr', width: 12 },
-    { header: `ARR Added (${new Date().getFullYear()})`, key: 'arrAdded', width: 16 },
+    { header: `Booked ARR Added, at capacity (${new Date().getFullYear()})`, key: 'arrAdded', width: 16 },
     { header: 'Aging Balance', key: 'aging', width: 13 },
     { header: 'Total Capacity', key: 'capacity', width: 13 },
     { header: 'Current Census', key: 'census', width: 14 },

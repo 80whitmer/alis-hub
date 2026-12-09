@@ -124,10 +124,10 @@ function ContractTruthBadge({ account }) {
   return <span className="badge badge-warning" title={issue}>{issue}</span>;
 }
 
-function SortableHeader({ label, column, sort, onSort, className = '' }) {
+function SortableHeader({ label, column, sort, onSort, className = '', title }) {
   const active = sort.column === column;
   return (
-    <th className={`pb-2 cursor-pointer select-none hover:text-neutral-700 ${className}`} onClick={() => onSort(column)}>
+    <th className={`pb-2 cursor-pointer select-none hover:text-neutral-700 ${className}`} onClick={() => onSort(column)} title={title}>
       {label}{active && <span className="ml-1">{sort.direction === 'asc' ? '▲' : '▼'}</span>}
     </th>
   );
@@ -6112,7 +6112,7 @@ export default function AccountHealthDashboard() {
                     <SortableHeader label="Open Deals" column="open_deal_count" sort={sort} onSort={toggleSort} className="pr-4" />
                     <SortableHeader label="Open Deal Value" column="open_deal_value_cents" sort={sort} onSort={toggleSort} className="pr-4" />
                     <SortableHeader label="ARR" column="arr_cents" sort={sort} onSort={toggleSort} className="pr-4" />
-                    <SortableHeader label={`ARR Added (${new Date().getFullYear()})`} column="arr_added_this_year_cents" sort={sort} onSort={toggleSort} className="pr-4" />
+                    <SortableHeader label="Booked ARR added (at capacity)" title={`Booked ARR from deals closed-won this year, valued at capacity: (AL capacity x AL rate + IL capacity x IL rate) x 12, from each deal's ARR (Total Potential Value). Not billed revenue, so it can exceed the ARR column, which is current billing (MRR x 12). Cancellations and transitions lower ARR but never reduce this figure. Deals closed in ${new Date().getFullYear()}.`} column="arr_added_this_year_cents" sort={sort} onSort={toggleSort} className="pr-4" />
                     <SortableHeader label="Aging Balance" column="aging_total_cents" sort={sort} onSort={toggleSort} className="pr-4" />
                     <SortableHeader label="DSO" column="dsoDays" sort={sort} onSort={toggleSort} className="pr-4" />
                     <SortableHeader label="Total Capacity" column="total_capacity" sort={sort} onSort={toggleSort} className="pr-4" />

@@ -688,7 +688,7 @@ export async function exportAccountHealthAccountsTable(rows) {
     { header: 'Open Deals', key: 'openDeals', width: 11 },
     { header: 'Open Deal Value', key: 'openDealValue', width: 15 },
     { header: 'ARR', key: 'arr', width: 12 },
-    { header: `ARR Added (${new Date().getFullYear()})`, key: 'arrAdded', width: 16 },
+    { header: `Booked ARR Added, at capacity (${new Date().getFullYear()})`, key: 'arrAdded', width: 16 },
     { header: 'Aging Balance', key: 'aging', width: 13 },
     { header: 'DSO', key: 'dso', width: 8 },
     { header: 'Total Capacity', key: 'capacity', width: 13 },
