@@ -801,28 +801,6 @@ export default function Tasks() {
         <button type="button" className="text-sm font-semibold text-white px-4 py-1.5 rounded-md bg-accent-500 hover:bg-accent-600 shadow-sm hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 transition-all disabled:opacity-60 disabled:hover:translate-y-0" onClick={load} disabled={loading}>{loading ? 'Loading…' : '↻ Refresh'}</button>
       </div>
 
-      <section id="tasks-report" className="bg-white border border-neutral-200 rounded-lg shadow-sm scroll-mt-4">
-        <div className={`px-3 py-2 ${collapsed.report ? '' : 'border-b border-neutral-200'}`}>
-          <button type="button" className="flex items-center gap-2 text-sm font-semibold text-neutral-700" onClick={() => toggleCollapsed('report')} aria-expanded={!collapsed.report}>
-            <span className="text-xs text-neutral-400">{collapsed.report ? '▶' : '▼'}</span>
-            Tasks reporting <span className="text-neutral-400 font-normal">— open, overdue and closed over time</span>
-          </button>
-        </div>
-        {!collapsed.report && <div className="p-4"><TasksReport /></div>}
-      </section>
-
-      <div id="tasks-inbox" className="scroll-mt-4">
-        <MeetingInbox companies={companies} onError={setError} onCreated={handleCreated} open={!collapsed.inbox} onToggle={() => toggleCollapsed('inbox')} />
-      </div>
-
-      <div id="tasks-email" className="scroll-mt-4">
-        <EmailWaiting onError={setError} onCreated={handleCreated} />
-      </div>
-
-      <div id="tasks-meeting" className="scroll-mt-4">
-        <MeetingAssistant companies={companies} onError={setError} onCreated={handleCreated} open={!collapsed.meeting} onToggle={() => toggleCollapsed('meeting')} />
-      </div>
-
       <CaptureBar companies={companies} onCreated={handleCreated} />
 
       <div id="tasks-ai" className="scroll-mt-4">
@@ -891,6 +869,28 @@ export default function Tasks() {
           )}
         </section>
       ))}
+
+      <section id="tasks-report" className="bg-white border border-neutral-200 rounded-lg shadow-sm scroll-mt-4">
+        <div className={`px-3 py-2 ${collapsed.report ? '' : 'border-b border-neutral-200'}`}>
+          <button type="button" className="flex items-center gap-2 text-sm font-semibold text-neutral-700" onClick={() => toggleCollapsed('report')} aria-expanded={!collapsed.report}>
+            <span className="text-xs text-neutral-400">{collapsed.report ? '▶' : '▼'}</span>
+            Tasks reporting <span className="text-neutral-400 font-normal">— open, overdue and closed over time</span>
+          </button>
+        </div>
+        {!collapsed.report && <div className="p-4"><TasksReport /></div>}
+      </section>
+
+      <div id="tasks-inbox" className="scroll-mt-4">
+        <MeetingInbox companies={companies} onError={setError} onCreated={handleCreated} open={!collapsed.inbox} onToggle={() => toggleCollapsed('inbox')} />
+      </div>
+
+      <div id="tasks-email" className="scroll-mt-4">
+        <EmailWaiting onError={setError} onCreated={handleCreated} />
+      </div>
+
+      <div id="tasks-meeting" className="scroll-mt-4">
+        <MeetingAssistant companies={companies} onError={setError} onCreated={handleCreated} open={!collapsed.meeting} onToggle={() => toggleCollapsed('meeting')} />
+      </div>
 
       {!loading && visible.length === 0 && !error && <div className="text-sm text-neutral-500">No open tasks. Add one above.</div>}
 
