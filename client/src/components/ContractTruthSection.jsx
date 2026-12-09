@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useTableSort } from './SortableTh';
 
 function usd(cents) {
   return `$${Math.round((cents || 0) / 100).toLocaleString()}`;
@@ -17,6 +18,8 @@ function usd(cents) {
  * teamAm.js's mapLiveFinancialHealth) — no extra API call, same as this
  * dashboard's other by-tier rollups.
  */
+const GAP_COLUMNS = { name: (g) => g.name, tier: (g) => g.tier, arr: { get: (g) => g.arrCents || 0, first: 'desc' }, issue: (g) => g.issue };
+
 export default function ContractTruthSection({ accounts }) {
   const [open, setOpen] = useState(false);
 
@@ -50,6 +53,9 @@ export default function ContractTruthSection({ accounts }) {
     };
   }, [accounts]);
 
+  const byArr = useMemo(() => [...rollup.gaps].sort((a, b) => (b.arrCents || 0) - (a.arrCents || 0)), [rollup.gaps]);
+  const { sorted, th } = useTableSort(byArr, GAP_COLUMNS);
+
   if (rollup.totalAccounts === 0) return null;
   const pctComplete = Math.round((rollup.completeCount / rollup.totalAccounts) * 1000) / 10;
 
@@ -75,11 +81,9 @@ export default function ContractTruthSection({ accounts }) {
         </div>
         {open && (
           <table className="mt-2">
-            <thead><tr><th>Company</th><th>Tier</th><th>ARR</th><th>Gap</th></tr></thead>
+            <thead><tr>{th('name', 'Company')}{th('tier', 'Tier')}{th('arr', 'ARR')}{th('issue', 'Gap')}</tr></thead>
             <tbody>
-              {rollup.gaps
-                .slice()
-                .sort((a, b) => (b.arrCents || 0) - (a.arrCents || 0))
+              {sorted
                 .map((g) => (
                   <tr key={g.id}>
                     <td>{g.name}</td>

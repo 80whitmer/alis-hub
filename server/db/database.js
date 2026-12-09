@@ -683,6 +683,17 @@ async function initDb() {
       decided_at         TEXT,
       PRIMARY KEY (thread_id, hubspot_company_id)
     );
+    -- Tickets I closed (or asked to close) from the Ticket Triage section: the examples Gemini learns
+    -- from when asked which open tickets are probably safe to close. Closing itself happens in HubSpot.
+    CREATE TABLE IF NOT EXISTS ticket_closed (
+      ticket_id  TEXT PRIMARY KEY,
+      subject    TEXT,
+      company    TEXT,
+      category   TEXT,
+      stage      TEXT,
+      days_open  INTEGER,
+      closed_at  TEXT
+    );
     CREATE TABLE IF NOT EXISTS email_sweep_companies (
       hubspot_company_id TEXT PRIMARY KEY,
       swept_at           TEXT NOT NULL,
@@ -1360,6 +1371,24 @@ function isEmailClosed(t, closedMap) {
 function listEmailTriage({ action = null, limit = 50 } = {}) {
   return queryAll(`SELECT * FROM email_triage ${action ? 'WHERE action = ?' : ''} ORDER BY decided_at DESC LIMIT ?`, action ? [action, limit] : [limit])
     .map((r) => ({ threadId: r.thread_id, companyId: r.hubspot_company_id, action: r.action, subject: r.subject, companyName: r.company_name, daysWaiting: r.days_waiting, decidedAt: r.decided_at }));
+}
+
+/** Remember tickets closed from Triage: rows are {id, subject, company, category, stage, daysOpen}. */
+function recordTicketsClosed(rows) {
+  const at = new Date().toISOString();
+  for (const r of rows) {
+    run('INSERT OR REPLACE INTO ticket_closed (ticket_id, subject, company, category, stage, days_open, closed_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [String(r.id), r.subject || null, r.company || null, r.category || null, r.stage || null, r.daysOpen ?? null, at]);
+  }
+}
+
+function forgetTicketsClosed(ids) {
+  for (const id of ids) run('DELETE FROM ticket_closed WHERE ticket_id = ?', [String(id)]);
+}
+
+function listTicketsClosed(limit = 40) {
+  return queryAll('SELECT * FROM ticket_closed ORDER BY closed_at DESC LIMIT ?', [limit])
+    .map((r) => ({ id: r.ticket_id, subject: r.subject, company: r.company, category: r.category, stage: r.stage, daysOpen: r.days_open }));
 }
 
 function markEmailCompanySwept(companyId, domains) {
@@ -2618,7 +2647,7 @@ function getTeamAmSnapshot(hubspotCompanyId) {
 }
 
 module.exports = {
-  listMeetingSweepIndex, listAccountSignalsBySource, deleteAccountSignal, hasAccountSignal, upsertEmailThread, getEmailThreadHistoryIds, listEmailThreads, getEmailThread, recordEmailTriage, reopenEmailThreads, getClosedEmailMap, isEmailClosed, listEmailTriage, markEmailCompanySwept, getEmailCompanySwept, getCompanyIdForHost, upsertJiraIssue, listJiraIssues, searchJiraIssues, listAnalyzedMeetingSweeps, upsertAccountSignal, listAccountSignals, addCompanyDomain, listCompanyDomains, listKeyContactEmails, recordAiCall, summarizeAiCalls,
+  listMeetingSweepIndex, listAccountSignalsBySource, deleteAccountSignal, hasAccountSignal, upsertEmailThread, getEmailThreadHistoryIds, listEmailThreads, getEmailThread, recordEmailTriage, reopenEmailThreads, getClosedEmailMap, isEmailClosed, listEmailTriage, recordTicketsClosed, forgetTicketsClosed, listTicketsClosed, markEmailCompanySwept, getEmailCompanySwept, getCompanyIdForHost, upsertJiraIssue, listJiraIssues, searchJiraIssues, listAnalyzedMeetingSweeps, upsertAccountSignal, listAccountSignals, addCompanyDomain, listCompanyDomains, listKeyContactEmails, recordAiCall, summarizeAiCalls,
   getMeetingSweep, addMeetingSweep, listPendingMeetingSweeps, setMeetingSweepStatus, listMeetingSweepTitlesOnDate,
   initDb, getDb, createJob, getJob, listJobs, setJobStatus, setItemStatus,
   deleteJob, cancelJob, pauseJob, resumeJob, addGLSyncDetail, getGLSyncDetails,

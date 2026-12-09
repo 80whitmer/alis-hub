@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useTableSort } from './SortableTh';
 
 /**
  * Summary + download card for a completed moved-out-billing job — one .xlsx
@@ -6,6 +7,9 @@ import { useEffect, useState } from 'react';
  * MedCartReportSummary; surfaces the priority counts inline since those are
  * what's worth noticing before opening the workbook.
  */
+const NO_ROWS = [];
+const COMMUNITY_COLUMNS = { community: (c) => c.community, high: { get: (c) => c.high, first: 'desc' }, medium: { get: (c) => c.medium, first: 'desc' }, low: { get: (c) => c.low, first: 'desc' }, balance: { get: (c) => c.openBalance, first: 'desc' } };
+
 export default function MovedOutBillingSummary({ jobId }) {
   const [summary, setSummary] = useState(null);
   const [error, setError] = useState(null);
@@ -44,6 +48,8 @@ export default function MovedOutBillingSummary({ jobId }) {
     }
   }
 
+  const { sorted, th } = useTableSort(summary?.communities || NO_ROWS, COMMUNITY_COLUMNS);
+
   if (error) return <p className="text-sm text-red-600">{error}</p>;
   if (!summary) return <p className="text-sm text-neutral-400">Loading report…</p>;
 
@@ -80,15 +86,15 @@ export default function MovedOutBillingSummary({ jobId }) {
         <table className="w-full text-xs">
           <thead>
             <tr className="text-left text-neutral-500 border-b border-neutral-200">
-              <th className="py-1 pr-2">Community</th>
-              <th className="py-1 px-2 text-right">High</th>
-              <th className="py-1 px-2 text-right">Medium</th>
-              <th className="py-1 px-2 text-right">Low</th>
-              <th className="py-1 pl-2 text-right">Open invoices</th>
+              {th('community', 'Community', { className: 'py-1 pr-2' })}
+              {th('high', 'High', { className: 'py-1 px-2 text-right' })}
+              {th('medium', 'Medium', { className: 'py-1 px-2 text-right' })}
+              {th('low', 'Low', { className: 'py-1 px-2 text-right' })}
+              {th('balance', 'Open invoices', { className: 'py-1 pl-2 text-right' })}
             </tr>
           </thead>
           <tbody>
-            {communities.map((c) => (
+            {sorted.map((c) => (
               <tr key={c.community} className="border-b border-neutral-100">
                 <td className="py-1 pr-2">{c.community}</td>
                 <td className="py-1 px-2 text-right">{c.high}</td>

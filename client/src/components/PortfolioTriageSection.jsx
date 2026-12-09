@@ -33,6 +33,10 @@ export default function PortfolioTriageSection({ onOpenAccount }) {
   const [search, setSearch] = useState('');
   const [limit, setLimit] = useState(PAGE);
   const [checked, setChecked] = useState(() => new Set());
+  const [closing, setClosing] = useState(false);
+  const [undo, setUndo] = useState(null); // { items: [{id, previousStage}], label }
+  const [asking, setAsking] = useState(false);
+  const [suggest, setSuggest] = useState(null); // { map: id -> {decision, reason}, note }
   const [sort, setSort] = useState(null); // { key, dir } or null for the server's order
 
   const load = useCallback(async () => {
@@ -95,6 +99,49 @@ export default function PortfolioTriageSection({ onOpenAccount }) {
   const selectable = (r) => !r.applied;
   const selectedRows = (data?.results || []).filter((r) => checked.has(r.id) && selectable(r));
 
+  async function postJson(url, body) {
+    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(out.error || `Request failed (${res.status})`);
+    return out;
+  }
+
+  // Close tickets in HubSpot (moves each to its pipeline's Closed stage). Undo restores the previous stage.
+  async function closeTickets(list, { confirm = true } = {}) {
+    if (!list.length || closing) return;
+    if (confirm && !window.confirm(`Close ${list.length} HubSpot ticket${list.length === 1 ? '' : 's'}? Each moves to its pipeline's Closed stage; you can undo right after.`)) return;
+    setClosing(true); setError('');
+    try {
+      const out = await postJson('/api/account-health/tickets/close-batch', { ids: list.map((r) => r.id) });
+      const done = new Set(out.closed.map((c) => c.id));
+      setData((d) => ({ ...d, results: d.results.filter((r) => !done.has(r.id)) }));
+      setChecked((c) => { const n = new Set(c); done.forEach((id) => n.delete(id)); return n; });
+      if (out.closed.length) setUndo({ items: out.closed.filter((c) => !c.already).map((c) => ({ id: c.id, previousStage: c.previousStage })), label: `Closed ${out.closed.length} ticket${out.closed.length === 1 ? '' : 's'} in HubSpot` });
+      if (out.failed.length) setError(`${out.closed.length} closed, ${out.failed.length} failed — the failed ones are still listed.`);
+    } catch (e) { setError(e.message); } finally { setClosing(false); }
+  }
+
+  async function undoClose() {
+    if (!undo?.items.length) { setUndo(null); return; }
+    try {
+      await postJson('/api/account-health/tickets/reopen-batch', { items: undo.items });
+      setUndo(null);
+      await load(); // the reopened tickets are gone from the in-memory list; re-run triage to score them again
+      setError('Reopened in HubSpot. Re-run triage to see them in this list again.');
+    } catch (e) { setError(e.message); }
+  }
+
+  async function askGeminiToClose() {
+    setAsking(true); setError('');
+    try {
+      const out = await postJson('/api/account-health/ai-triage/suggest-closes');
+      const map = out.suggestions || {};
+      const ids = Object.entries(map).filter(([, v]) => v.decision === 'close').map(([id]) => id);
+      setChecked(new Set(ids));
+      setSuggest({ map, note: `Gemini checked ${out.analyzed} tickets using ${out.learnedFrom} you closed before. It checked ${ids.length} to close; untick any, then click Close selected.${out.error ? ' ' + out.error : ''}` });
+    } catch (e) { setError(e.message); } finally { setAsking(false); }
+  }
+
   async function apply() {
     if (!selectedRows.length || applying) return;
     if (!window.confirm(`Set the priority on ${selectedRows.length} HubSpot ticket${selectedRows.length === 1 ? '' : 's'} to the AI's suggestion? Only the priority field is changed.`)) return;
@@ -125,6 +172,13 @@ export default function PortfolioTriageSection({ onOpenAccount }) {
         Sends ticket titles, categories, stages, ages and next steps with each account&apos;s name, tier and health score — no contacts or notes. Enhancement requests are skipped. Suggestions only; priority is written to HubSpot just for the tickets you check.
       </p>
       {error && <div className="text-sm text-red-700 bg-red-50 border border-red-200 rounded p-2">{error}</div>}
+      {undo && (
+        <div className="flex items-center gap-3 text-sm bg-green-50 border border-green-200 text-green-800 rounded px-3 py-1.5">
+          <span>{undo.label}.</span>
+          {undo.items.length > 0 && <button type="button" className="ml-auto btn-quiet" onClick={undoClose}>Undo</button>}
+          <button type="button" className={`${undo.items.length ? '' : 'ml-auto '}text-xs text-green-700 hover:underline`} onClick={() => setUndo(null)}>Dismiss</button>
+        </div>
+      )}
       {!data?.results && !busy && <p className="text-sm text-neutral-500 italic">No triage yet — run one to score every open ticket.</p>}
 
       {data?.results && (
@@ -139,16 +193,25 @@ export default function PortfolioTriageSection({ onOpenAccount }) {
             <input className="border border-neutral-300 rounded px-2 py-1 w-56" placeholder="Filter by account or ticket…" value={search} onChange={(e) => { setSearch(e.target.value); setLimit(PAGE); }} />
             <button type="button" className="text-primary-600 hover:underline" onClick={() => setChecked(new Set(rows.filter(selectable).map((r) => r.id)))}>Check shown ({rows.filter(selectable).length})</button>
             <button type="button" className="text-neutral-500 hover:underline" onClick={() => setChecked(new Set())}>Clear</button>
-            <button type="button" className="ml-auto btn-primary text-xs" disabled={!selectedRows.length || applying} onClick={apply}>
-              {applying ? 'Updating…' : `Set priority in HubSpot (${selectedRows.length})`}
-            </button>
+            <span className="ml-auto flex items-center gap-2">
+              <button type="button" className="btn-quiet" disabled={asking} onClick={askGeminiToClose} title="Sends ticket titles, stages, ages and account names (no contacts or notes) to Gemini">
+                {asking ? 'Asking Gemini…' : '✨ Suggest closes'}
+              </button>
+              <button type="button" className="btn-action" disabled={!selectedRows.length || closing} onClick={() => closeTickets(selectedRows)}>
+                {closing ? 'Closing…' : `Close selected (${selectedRows.length})`}
+              </button>
+              <button type="button" className="btn-primary text-xs" disabled={!selectedRows.length || applying} onClick={apply}>
+                {applying ? 'Updating…' : `Set priority (${selectedRows.length})`}
+              </button>
+            </span>
           </div>
+          {suggest && <p className="text-xs text-neutral-500">{suggest.note}</p>}
 
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-left text-xs uppercase text-neutral-500">
-                  <th className="py-1 w-6" /><Th k="priority">Priority</Th><Th k="account">Account</Th><Th k="ticket">Ticket</Th><Th k="age" className="py-1 text-right">Age</Th><Th k="why" className="py-1 pl-3">Why / next step</Th>
+                  <th className="py-1 w-6" /><Th k="priority">Priority</Th><Th k="account">Account</Th><Th k="ticket">Ticket</Th><Th k="age" className="py-1 text-right">Age</Th><Th k="why" className="py-1 pl-3">Why / next step</Th><th className="py-1" />
                 </tr>
               </thead>
               <tbody>
@@ -171,6 +234,14 @@ export default function PortfolioTriageSection({ onOpenAccount }) {
                     <td className="py-1.5 pl-3 text-xs text-neutral-600 max-w-md">
                       {r.reason}
                       <div className="text-neutral-500">&#8627; {r.nextStep}{r.suggestedCategory && <span className="text-amber-700"> · category may be &ldquo;{r.suggestedCategory}&rdquo;</span>}</div>
+                      {suggest?.map[r.id] && (
+                        <div className={`mt-1 inline-block px-1.5 py-0.5 rounded border ${suggest.map[r.id].decision === 'close' ? 'bg-green-50 border-green-300 text-green-700' : 'bg-neutral-50 border-neutral-200 text-neutral-500'}`}>
+                          ✨ {suggest.map[r.id].decision === 'close' ? 'close' : 'keep'}{suggest.map[r.id].reason ? ` · ${suggest.map[r.id].reason}` : ''}
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-1.5 pl-2 text-right">
+                      <button type="button" className="btn-quiet" disabled={closing} onClick={() => closeTickets([r], { confirm: false })}>Close</button>
                     </td>
                   </tr>
                 ))}

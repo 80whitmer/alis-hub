@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useTableSort } from './SortableTh';
 
 /**
  * "Callout of what percentage of ALIS live environments have those
@@ -72,8 +73,11 @@ function LiveLog({ lines }) {
   );
 }
 
+const FLAG_COLUMNS = { label: (f) => f.label, enabled: { get: (f) => f.enabledCount, first: 'desc' }, pct: { get: (f) => f.pctEnabled, first: 'desc' } };
+
 function CategoryBlock({ category }) {
   const [open, setOpen] = useState(false);
+  const { sorted, th } = useTableSort(category.flags, FLAG_COLUMNS);
   const avgPct = category.flags.length > 0
     ? Math.round((category.flags.reduce((s, f) => s + f.pctEnabled, 0) / category.flags.length) * 10) / 10
     : 0;
@@ -88,11 +92,11 @@ function CategoryBlock({ category }) {
         <table className="w-full text-sm mt-2">
           <thead>
             <tr className="text-left text-neutral-500 text-xs uppercase tracking-wide">
-              <th className="pb-1">Flag</th><th className="pb-1">Enabled</th><th className="pb-1">% of checked environments</th>
+              {th('label', 'Flag', { className: 'pb-1' })}{th('enabled', 'Enabled', { className: 'pb-1' })}{th('pct', '% of checked environments', { className: 'pb-1' })}
             </tr>
           </thead>
           <tbody>
-            {category.flags.map((f) => (
+            {sorted.map((f) => (
               <tr key={f.flagId} className="border-t border-neutral-100">
                 <td className="py-1.5">{f.label}</td>
                 <td className="py-1.5 text-neutral-500">{f.enabledCount} of {f.totalCount}</td>

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useTableSort } from './SortableTh';
 
 /**
  * Portfolio-wide roll-up of the Company/Community Usage Audit tool — the
@@ -16,6 +17,13 @@ const BAND_STYLES = {
   red: { bar: 'bg-error', text: 'text-error', chip: 'bg-error/10 text-error' },
   yellow: { bar: 'bg-warning', text: 'text-warning', chip: 'bg-warning/10 text-warning' },
   green: { bar: 'bg-success', text: 'text-success', chip: 'bg-success/10 text-success' },
+};
+
+const COMPANY_COLUMNS = {
+  company: (c) => c.companyName || c.companyHost,
+  score: { get: (c) => c.combinedScore, first: 'desc' },
+  enabled: { get: (c) => c.enabledPct, first: 'desc' },
+  used: { get: (c) => c.usedPct, first: 'desc' },
 };
 
 function ScoreBar({ score, band }) {
@@ -200,6 +208,7 @@ export default function PortfolioUsageAuditSection({ accounts }) {
 
   const job = status?.job;
   const companies = status?.rollup?.companies || [];
+  const { sorted: sortedCompanies, th } = useTableSort(companies, COMPANY_COLUMNS);
   const running = job?.status === 'running';
 
   return (
@@ -225,14 +234,14 @@ export default function PortfolioUsageAuditSection({ accounts }) {
         <table className="w-full text-sm mt-2">
           <thead>
             <tr className="text-left text-neutral-500 text-xs uppercase tracking-wide">
-              <th className="pb-1">Company</th>
-              <th className="pb-1">Combined Score</th>
-              <th className="pb-1">% Enabled</th>
-              <th className="pb-1">% Used</th>
+              {th('company', 'Company', { className: 'pb-1' })}
+              {th('score', 'Combined Score', { className: 'pb-1' })}
+              {th('enabled', '% Enabled', { className: 'pb-1' })}
+              {th('used', '% Used', { className: 'pb-1' })}
             </tr>
           </thead>
           <tbody>
-            {companies.map((c) => <CompanyRow key={c.hubspotCompanyId} company={c} />)}
+            {sortedCompanies.map((c) => <CompanyRow key={c.hubspotCompanyId} company={c} />)}
           </tbody>
         </table>
       )}

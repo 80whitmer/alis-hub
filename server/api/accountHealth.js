@@ -24,6 +24,7 @@ const {
   listAlisAdminIds, listCompanyHosts,
   listTeamAmSnapshots, updateTeamAmAging,
 } = require('../db/database');
+const db = require('../db/database');
 const { broadcast } = require('./broadcaster');
 const { parseAgingReportPdf } = require('../services/agingReportParser');
 const { matchAgingRows } = require('../services/agingReportMatcher');
@@ -1273,6 +1274,99 @@ router.post('/tickets/priority-batch', async (req, res) => {
     res.json({ applied, failed });
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+// ---- Closing tickets from Triage -------------------------------------------------
+// Closing = moving the ticket to its own pipeline's closed stage (Account Management, ALIS Pay and
+// Support each have one). Only hs_pipeline_stage is written. The previous stage is returned so the
+// dashboard can offer Undo, and each close is remembered locally as an example for Gemini.
+let closedStageCache = null;
+async function getClosedStages() {
+  if (closedStageCache) return closedStageCache;
+  const r = await hubspotRequest('GET', '/crm/v3/pipelines/tickets');
+  if (r.status !== 200) throw new Error(`HubSpot ticket pipelines lookup failed (${r.status})`);
+  const map = new Map(); // pipelineId -> closed stage id
+  for (const p of r.body.results || []) {
+    const closed = (p.stages || []).filter((s) => s.metadata?.isClosed === 'true');
+    const pick = closed.find((s) => /^closed$/i.test(s.label)) || closed[0];
+    if (pick) map.set(String(p.id), String(pick.id));
+  }
+  closedStageCache = map;
+  return map;
+}
+
+const validIds = (ids) => Array.isArray(ids) && ids.length > 0 && ids.length <= 300 && ids.every((i) => /^\d+$/.test(String(i)));
+
+router.post('/tickets/close-batch', async (req, res) => {
+  try {
+    const ids = req.body?.ids;
+    if (!validIds(ids)) return res.status(400).json({ error: 'ids must contain 1-300 numeric ticket ids' });
+    const stages = await getClosedStages();
+    // Read each ticket's current pipeline/stage first, so Undo can restore it and already-closed ones are skipped.
+    const current = new Map();
+    for (const batch of chunk(ids.map(String), 100)) {
+      const r = await hubspotRequest('POST', '/crm/v3/objects/tickets/batch/read', { properties: ['hs_pipeline', 'hs_pipeline_stage'], inputs: batch.map((id) => ({ id })) });
+      if (r.status === 200 || r.status === 207) for (const t of r.body.results || []) current.set(String(t.id), t.properties);
+    }
+    const closed = [];
+    const failed = [];
+    const todo = [];
+    for (const id of ids.map(String)) {
+      const c = current.get(id);
+      const target = c && stages.get(String(c.hs_pipeline));
+      if (!c || !target) failed.push(id);
+      else if (c.hs_pipeline_stage === target) closed.push({ id, previousStage: c.hs_pipeline_stage, already: true });
+      else todo.push({ id, previousStage: c.hs_pipeline_stage, target });
+    }
+    for (const batch of chunk(todo, 100)) {
+      const r = await hubspotRequest('POST', '/crm/v3/objects/tickets/batch/update', { inputs: batch.map((t) => ({ id: t.id, properties: { hs_pipeline_stage: t.target } })) });
+      if (r.status === 200 || r.status === 207) {
+        const done = new Set((r.body.results || []).map((x) => String(x.id)));
+        for (const t of batch) (done.has(t.id) ? closed.push({ id: t.id, previousStage: t.previousStage }) : failed.push(t.id));
+      } else failed.push(...batch.map((t) => t.id));
+    }
+    const doneIds = new Set(closed.map((c) => c.id));
+    if (lastTriage?.results) {
+      db.recordTicketsClosed(lastTriage.results.filter((t) => doneIds.has(t.id)));
+      lastTriage.results = lastTriage.results.filter((t) => !doneIds.has(t.id));
+    }
+    res.json({ closed, failed });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Undo: put tickets back in the stage they were in before they were closed.
+router.post('/tickets/reopen-batch', async (req, res) => {
+  try {
+    const items = Array.isArray(req.body?.items) ? req.body.items : [];
+    if (!items.length || items.length > 300 || !items.every((i) => /^\d+$/.test(String(i.id)) && /^\d+$/.test(String(i.previousStage)))) {
+      return res.status(400).json({ error: 'items must be 1-300 of {id, previousStage}' });
+    }
+    const reopened = [];
+    const failed = [];
+    for (const batch of chunk(items, 100)) {
+      const r = await hubspotRequest('POST', '/crm/v3/objects/tickets/batch/update', { inputs: batch.map((i) => ({ id: String(i.id), properties: { hs_pipeline_stage: String(i.previousStage) } })) });
+      if (r.status === 200 || r.status === 207) {
+        const done = new Set((r.body.results || []).map((x) => String(x.id)));
+        for (const i of batch) (done.has(String(i.id)) ? reopened : failed).push(String(i.id));
+      } else failed.push(...batch.map((i) => String(i.id)));
+    }
+    db.forgetTicketsClosed(reopened);
+    res.json({ reopened, failed });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Ask Gemini which triaged tickets look safe to close (suggestions only).
+router.post('/ai-triage/suggest-closes', async (req, res) => {
+  try {
+    if (!lastTriage?.results?.length) return res.status(400).json({ error: 'Run triage first' });
+    res.json(await require('../services/ai/portfolioTriage').suggestTicketCloses(lastTriage.results, db.listTicketsClosed(40)));
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ error: err.message });
   }
 });
 

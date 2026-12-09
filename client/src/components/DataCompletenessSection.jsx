@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useTableSort } from './SortableTh';
 
 /**
  * Data completeness reporting/rollup (Aaron, Sep 2026: "wire into the score
@@ -61,6 +62,8 @@ export function computeCompletenessGaps(account) {
   return DATA_COMPLETENESS_CRITERIA.filter((c) => !c.check(account));
 }
 
+const GAP_COLUMNS = { company: (r) => r.companyName, am: (r) => r.accountManagerName, missing: { get: (r) => r.gaps.length, first: 'desc' } };
+
 export default function DataCompletenessSection({ accounts, showAccountManager = false }) {
   const [query, setQuery] = useState('');
   const [pill, setPill] = useState('all'); // 'all' | a criterion key
@@ -91,6 +94,7 @@ export default function DataCompletenessSection({ accounts, showAccountManager =
       return (r.companyName || '').toLowerCase().includes(q) || (r.accountManagerName || '').toLowerCase().includes(q);
     });
   }, [rows, query, pill]);
+  const { sorted, th } = useTableSort(filtered, GAP_COLUMNS);
 
   return (
     <div>
@@ -139,13 +143,13 @@ export default function DataCompletenessSection({ accounts, showAccountManager =
           <table className="min-w-full text-xs">
             <thead className="bg-neutral-50 sticky top-0">
               <tr className="text-left text-neutral-500">
-                <th className="px-3 py-2 font-medium">Company</th>
-                {showAccountManager && <th className="px-3 py-2 font-medium">AM</th>}
-                <th className="px-3 py-2 font-medium">Missing</th>
+                {th('company', 'Company', { className: 'px-3 py-2 font-medium' })}
+                {showAccountManager && th('am', 'AM', { className: 'px-3 py-2 font-medium' })}
+                {th('missing', 'Missing', { className: 'px-3 py-2 font-medium' })}
               </tr>
             </thead>
             <tbody>
-              {filtered.map((r, i) => (
+              {sorted.map((r, i) => (
                 <tr key={i} className="border-t border-neutral-100 hover:bg-neutral-50">
                   <td className="px-3 py-2 text-neutral-700">
                     {r.hubspotUrl ? <a href={r.hubspotUrl} target="_blank" rel="noopener noreferrer" className="text-cool-glacier hover:underline">{r.companyName}</a> : r.companyName}
