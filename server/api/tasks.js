@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { getKpiMetricHistory } = require('../db/database');
-const { getMyCompanies, listOpenTasks, createTask, updateTask, completeTasks, createNote } = require('../services/hubspotTasks');
+const { getTaskActivity, getMyCompanies, listOpenTasks, createTask, updateTask, completeTasks, createNote } = require('../services/hubspotTasks');
 
 // Tasks tab — open HubSpot tasks for my accounts, plus capture/edit/complete.
 // Deliberately no DELETE: complete-only, so a fat-finger can't remove a HubSpot record.
@@ -18,6 +18,11 @@ router.get('/', async (req, res, next) => {
 // Daily open / overdue / closed-last-7-days points, oldest first, keyed by metric.
 router.get('/history', (req, res) => {
   try { res.json({ history: getKpiMetricHistory('tasks', 'portfolio') }); } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// Per-task opened/closed dates (last 12 months) for the calendar heatmaps.
+router.get('/activity', async (req, res, next) => {
+  try { res.json({ items: await getTaskActivity({ force: req.query.refresh === '1' }) }); } catch (err) { send(err, res, next); }
 });
 
 router.get('/companies',async (req, res, next) => {

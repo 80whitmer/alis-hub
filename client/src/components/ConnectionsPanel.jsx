@@ -39,7 +39,7 @@ export function ConnectionList() {
           </div>
           <span className="ml-auto text-xs text-neutral-500 shrink-0">{c.connected ? 'Connected' : c.planned ? 'Planned' : 'Not connected'}</span>
           {c.connectUrl && (
-            <a href={c.connectUrl} target="_blank" rel="noreferrer" className="text-xs px-2 py-1 rounded border border-neutral-300 hover:bg-neutral-100 shrink-0">
+            <a href={c.connectUrl} target="_blank" rel="noreferrer" className="btn-quiet shrink-0">
               {c.connected ? 'Reconnect' : 'Connect'}
             </a>
           )}
@@ -83,7 +83,7 @@ function SweepButton({ url, onDone, label = 'Sweep now' }) {
   return (
     <>
       {err && <span className="text-xs text-red-700">{err}</span>}
-      <button type="button" disabled={busy} className="text-xs px-2 py-1 rounded border border-neutral-300 hover:bg-neutral-100 disabled:opacity-50"
+      <button type="button" disabled={busy} className="btn-action"
         onClick={async () => {
           setBusy(true); setErr('');
           try {

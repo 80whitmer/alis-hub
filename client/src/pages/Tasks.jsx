@@ -152,6 +152,18 @@ function CompanyPicker({ companies, candidates, value, onChange }) {
 }
 
 // ── capture bar ──────────────────────────────────────────────────────────
+
+/** ALIS butterfly in the left margin beside an input row, with a hand-lettered label (wide screens only). */
+function MarginButterfly({ label }) {
+  return (
+    <div className="hidden xl:flex flex-col items-center absolute -left-24 w-20 top-1/2 -translate-y-1/2 pointer-events-none select-none">
+      <style>{'@keyframes alis-flutter{0%,100%{transform:translateY(0) rotate(-8deg) scale(1)}50%{transform:translateY(-6px) rotate(8deg) scale(1.08)}}'}</style>
+      <img src="/butterfly-icon.png" alt="" aria-hidden="true" className="h-10 w-auto drop-shadow" style={{ animation: 'alis-flutter 3.2s ease-in-out infinite' }} />
+      {label && <span className="-mt-0.5 text-2xl leading-none text-accent-600 -rotate-3" style={{ fontFamily: "'Caveat Brush', 'Comic Sans MS', cursive" }}>{label}</span>}
+    </div>
+  );
+}
+
 function CaptureBar({ companies, onCreated }) {
   const [text, setText] = useState('');
   const [companyOverride, setCompanyOverride] = useState(undefined); // undefined = follow the parser
@@ -186,14 +198,15 @@ function CaptureBar({ companies, onCreated }) {
   }
 
   return (
-    <div className="bg-white border border-neutral-200 rounded-lg shadow-sm p-4 space-y-3">
+    <div className="relative bg-white border border-neutral-200 rounded-lg shadow-sm p-4 space-y-3">
+      <MarginButterfly label="Add" />
       <div className="flex gap-2">
         <input ref={inputRef} autoFocus
           className="flex-1 bg-amber-50 border border-amber-300 rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400 focus:bg-white"
           placeholder='Capture a next step — e.g. "Oakwood call re renewal fri !"'
           value={text} onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter') save(); }} />
-        <button type="button" className="btn-primary" disabled={!title || busy} onClick={save}>{busy ? 'Saving…' : 'Add task'}</button>
+        <button type="button" className="btn-accent font-semibold px-6 shadow-md hover:shadow-lg hover:-translate-y-0.5 active:translate-y-0 disabled:!bg-accent-500 disabled:opacity-50 disabled:shadow-none disabled:hover:translate-y-0" disabled={!title || busy} onClick={save}>{busy ? 'Saving…' : '+ Add task'}</button>
       </div>
       {text.trim() && (
         <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -364,11 +377,11 @@ function AiAssistant({ tasks, onSetHigh, onComplete, onError }) {
     <div className="bg-white border border-neutral-200 rounded-lg shadow-sm p-3 space-y-3">
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <span className="font-semibold text-neutral-700">AI assistant</span>
-        <button type="button" className="px-3 py-1 rounded border border-neutral-300 hover:bg-neutral-100 disabled:opacity-50" disabled={!!busy || !tasks.length} onClick={() => run('prioritize')}>
-          {busy === 'prioritize' ? 'Thinking…' : 'Suggest priorities'}
+        <button type="button" className="px-4 py-1.5 rounded-md font-semibold text-white bg-primary-600 hover:bg-primary-700 shadow-sm hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 transition-all disabled:opacity-50 disabled:hover:translate-y-0 disabled:hover:shadow-sm" disabled={!!busy || !tasks.length} onClick={() => run('prioritize')}>
+          {busy === 'prioritize' ? 'Thinking…' : '✨ Suggest priorities'}
         </button>
-        <button type="button" className="px-3 py-1 rounded border border-neutral-300 hover:bg-neutral-100 disabled:opacity-50" disabled={!!busy || !tasks.length} onClick={() => run('cleanup')}>
-          {busy === 'cleanup' ? 'Reviewing…' : 'Find stale & duplicates'}
+        <button type="button" className="px-4 py-1.5 rounded-md font-semibold text-white bg-primary-600 hover:bg-primary-700 shadow-sm hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 transition-all disabled:opacity-50 disabled:hover:translate-y-0 disabled:hover:shadow-sm" disabled={!!busy || !tasks.length} onClick={() => run('cleanup')}>
+          {busy === 'cleanup' ? 'Reviewing…' : '🧹 Find stale & duplicates'}
         </button>
         <span className="text-xs text-neutral-400">Sends task titles, dates, priority and company names only — never notes. Nothing changes until you accept.</span>
         {result && <button type="button" className="ml-auto text-xs text-neutral-500 hover:underline" onClick={() => setResult(null)}>Close</button>}
@@ -608,7 +621,7 @@ function MeetingInbox({ companies, onCreated, onError, open, onToggle }) {
           {data.connected ? `Swept automatically from ${[data.drive && 'your Meet notes folder', data.readAi && 'Read AI'].filter(Boolean).join(' and ')}` : 'No source connected yet — open /api/google/oauth/start (Drive) or /api/readai/oauth/start (Read AI) once'}
           {data.last?.at && ` · last sweep ${new Date(data.last.at).toLocaleTimeString()}`}
         </span>
-        {data.connected && <button type="button" className="ml-auto text-xs px-2 py-1 rounded border border-neutral-300 hover:bg-neutral-100 disabled:opacity-50" disabled={sweeping || data.running} onClick={async () => { await sweepNow(); }}>{sweeping || data.running ? 'Sweeping…' : 'Sweep now'}</button>}
+        {data.connected && <button type="button" className="ml-auto text-xs font-semibold text-white px-3 py-1.5 rounded-md bg-accent-500 hover:bg-accent-600 shadow-sm hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 transition-all disabled:opacity-50 disabled:hover:translate-y-0" disabled={sweeping || data.running} onClick={async () => { await sweepNow(); }}>{sweeping || data.running ? 'Sweeping…' : 'Sweep now'}</button>}
       </div>
       {open && (
         <div className="space-y-2">
@@ -636,11 +649,11 @@ function MeetingInbox({ companies, onCreated, onError, open, onToggle }) {
 
 // ── page ─────────────────────────────────────────────────────────────────
 const BUCKETS = [
-  { key: 'high', label: 'High priority', color: 'text-red-700' },
-  { key: 'overdue', label: 'Overdue', color: 'text-red-700' },
-  { key: 'today', label: 'Today', color: 'text-amber-700' },
-  { key: 'week', label: 'This week', color: 'text-primary-700' },
-  { key: 'later', label: 'Later', color: 'text-neutral-600' },
+  { key: 'high', label: 'High priority', color: 'text-red-700', pill: 'bg-red-600 border-red-600 hover:bg-red-700' },
+  { key: 'overdue', label: 'Overdue', color: 'text-red-700', pill: 'bg-rose-500 border-rose-500 hover:bg-rose-600' },
+  { key: 'today', label: 'Today', color: 'text-amber-700', pill: 'bg-amber-500 border-amber-500 hover:bg-amber-600' },
+  { key: 'week', label: 'This week', color: 'text-primary-700', pill: 'bg-primary-600 border-primary-600 hover:bg-primary-700' },
+  { key: 'later', label: 'Later', color: 'text-neutral-600', pill: 'bg-neutral-500 border-neutral-500 hover:bg-neutral-600' },
   { key: 'none', label: 'No date', color: 'text-neutral-500' },
 ];
 
@@ -764,8 +777,8 @@ export default function Tasks() {
     } catch (e) { setError(e.message); return ids; }
   }
 
-  const pills = [...BUCKETS.filter((b) => grouped[b.key].length > 0).map((b) => ({ key: b.key, label: b.label, n: grouped[b.key].length, color: b.color })),
-    { key: 'report', label: 'Reporting', n: null, color: 'text-neutral-600' }];
+  const pills = [...BUCKETS.filter((b) => grouped[b.key].length > 0).map((b) => ({ key: b.key, label: b.label, n: grouped[b.key].length, pill: b.pill })),
+    { key: 'report', label: 'Reporting', n: null, pill: 'bg-emerald-600 border-emerald-600 hover:bg-emerald-700' }];
 
   const destinations = [
     { key: 'ai', label: 'AI assistant' },
@@ -784,7 +797,7 @@ export default function Tasks() {
             Open HubSpot tasks on my accounts. Everything here saves straight to the HubSpot task — tickets still carry the project work.
           </p>
         </div>
-        <button type="button" className="text-sm text-primary-600 hover:underline" onClick={load} disabled={loading}>{loading ? 'Loading…' : 'Refresh'}</button>
+        <button type="button" className="text-sm font-semibold text-white px-4 py-1.5 rounded-md bg-accent-500 hover:bg-accent-600 shadow-sm hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 transition-all disabled:opacity-60 disabled:hover:translate-y-0" onClick={load} disabled={loading}>{loading ? 'Loading…' : '↻ Refresh'}</button>
       </div>
 
       <section id="tasks-report" className="bg-white border border-neutral-200 rounded-lg shadow-sm scroll-mt-4">
@@ -817,7 +830,8 @@ export default function Tasks() {
 
       {error && <div className="text-sm text-red-700 bg-red-50 border border-red-200 rounded p-3">{error}</div>}
 
-      <div className="flex items-center gap-4 text-sm">
+      <div className="relative flex items-center gap-4 text-sm">
+        <MarginButterfly label="Filter" />
         <input className="flex-1 min-w-[20rem] bg-amber-50 border border-amber-300 rounded px-3 py-2 text-base focus:outline-none focus:ring-2 focus:ring-amber-400 focus:bg-white" placeholder="Filter by task or company…" value={search} onChange={(e) => setSearch(e.target.value)} />
         <label className="flex items-center gap-1 text-neutral-600"><input type="checkbox" checked={mineOnly} onChange={(e) => setMineOnly(e.target.checked)} /> Assigned to me only</label>
         <span className="ml-auto text-neutral-500">{visible.length} open</span>
@@ -826,8 +840,8 @@ export default function Tasks() {
       <div className="flex flex-wrap gap-2 -mt-2">
         {pills.map((p) => (
           <button type="button" key={p.key} onClick={() => jumpTo(p.key)}
-            className={`text-xs px-3 py-1 rounded-full border border-neutral-300 bg-white hover:bg-neutral-100 ${p.color}`}>
-            {p.label}{p.n != null && <span className="text-neutral-400 ml-1">{p.n}</span>}
+            className={`text-xs font-semibold text-white px-3.5 py-1.5 rounded-full border shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 ${p.pill}`}>
+            {p.label}{p.n != null && <span className="ml-1.5 px-1.5 rounded-full bg-white/25 text-white">{p.n}</span>}
           </button>
         ))}
       </div>

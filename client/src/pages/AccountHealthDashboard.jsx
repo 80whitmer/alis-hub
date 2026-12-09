@@ -385,9 +385,9 @@ const SectionSearchFilterContext = createContext(null);
 // hand-ordered) so a newly added section can't silently drift out of
 // order.
 const OVERVIEW_SECTIONS = [
-  { category: 'Accounts', items: ['Accounts', 'AM KPI', 'Churn & Upsell Signals', 'Communities by Tier', 'Companies by Tier', 'Health Score by Tier', 'Health Score Trend', 'Key Contacts', 'Onboarding', 'Portfolio Entitlements', 'Recurring Calls', 'Tasks', 'Tier KPIs'].sort((a, b) => a.localeCompare(b)) },
+  { category: 'Accounts', items: ['Accounts', 'AM KPI', 'Churn & Upsell Signals', 'Communities by Tier', 'Companies by Tier', 'Health Score by Tier', 'Health Score Trend', 'Key Contacts', 'Onboarding', 'Portfolio Entitlements', 'Recurring Calls', 'Tier KPIs'].sort((a, b) => a.localeCompare(b)) },
   { category: 'Financials', items: ['All Deals', 'ARR Added This Year', 'ARR by Tier', 'ARR Personally Closed', 'Community Revenue & Occupancy', 'Cost to Serve by Tier', 'Deals by Type'].sort((a, b) => a.localeCompare(b)) },
-  { category: 'Tickets', items: ['Enhancement Requests', 'Enhancement Requests: Top 3', 'Ticket Activity', 'Ticket Triage (AI)', 'Ticket Volume by Client Tier', 'Tickets by Category Closed', 'Tickets by Category Open', 'Tickets: ALIS Internal', 'Tickets: Escalation'].sort((a, b) => a.localeCompare(b)) },
+  { category: 'Tickets', items: ['Enhancement Requests', 'Enhancement Requests: Top 3', 'Task Activity', 'Ticket Activity', 'Ticket Triage (AI)', 'Ticket Volume by Client Tier', 'Tickets by Category Closed', 'Tickets by Category Open', 'Tickets: ALIS Internal', 'Tickets: Escalation'].sort((a, b) => a.localeCompare(b)) },
 ];
 
 function SectionCard({ title, children, description, action, collapsible = true, defaultExpanded = true }) {
@@ -3592,30 +3592,30 @@ function RecurringCallsExportButtons({ accounts, onImported }) {
   }
 
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2 min-w-0">
       {/* Toggle itself, not a one-way reveal (Sep 2026, Aaron: "a way to
           toggle this back and hide these buttons without performing the
           update action" — clicking Update just to see what it does
           shouldn't require an actual export/import to get rid of it
           again) — always visible, label/icon flips with `open`. */}
-      <button type="button" onClick={() => setOpen((v) => !v)} className="btn btn-sm btn-secondary">
+      <button type="button" onClick={() => setOpen((v) => !v)} className="btn btn-sm btn-secondary whitespace-nowrap">
         {open ? '✕ Hide' : '🔗 Update'}
       </button>
-      <button type="button" onClick={handleSyncFromCalendar} disabled={syncing} className="btn btn-sm btn-secondary">
+      <button type="button" onClick={handleSyncFromCalendar} disabled={syncing} className="btn btn-sm btn-secondary whitespace-nowrap">
         {syncing ? 'Syncing…' : '📅 Sync from Calendar'}
       </button>
       {open && (
         <>
-          <button onClick={handleDownloadTemplate} className="btn btn-sm btn-secondary">📋 Download Template</button>
-          <label className="btn btn-sm btn-secondary cursor-pointer">
+          <button onClick={handleDownloadTemplate} className="btn btn-sm btn-secondary whitespace-nowrap">📋 Download Template</button>
+          <label className="btn btn-sm btn-secondary cursor-pointer whitespace-nowrap">
             {importing ? 'Importing…' : '📤 Upload Completed Template'}
             <input type="file" accept=".xlsx" onChange={handleUpload} disabled={importing} className="hidden" />
           </label>
         </>
       )}
-      {error && <p className="text-xs text-error max-w-xs">{error}</p>}
+      {error && <p className="text-xs text-error basis-full">{error}</p>}
       {result && (
-        <p className="text-xs text-neutral-500 max-w-xs">
+        <p className="text-xs text-neutral-500 basis-full">
           {result.imported} row(s) imported{result.skipped > 0 ? `, ${result.skipped} skipped` : ''}
           {result.duplicatesMerged > 0 && ` (${result.duplicatesMerged} matched an existing call and were merged into it, not created as duplicates)`}
           {result.staleIdFallbackCount > 0 && (
@@ -3628,18 +3628,18 @@ function RecurringCallsExportButtons({ accounts, onImported }) {
           )}
         </p>
       )}
-      {syncError && <p className="text-xs text-error max-w-xs">{syncError}</p>}
+      {syncError && <p className="text-xs text-error basis-full">{syncError}</p>}
       {syncResult && (
         syncResult.synced === 0 && syncResult.skippedNoLink === 0 && syncResult.failed === 0 ? (
           // Sep 2026, Aaron: asked twice why this "fails" — it wasn't
           // failing, there was just nothing to sync yet (no recurring
           // calls have a pasted Calendar link on file), and a bare
           // "0 synced from Calendar" read exactly like a silent failure.
-          <p className="text-xs text-neutral-500 max-w-xs italic">
+          <p className="text-xs text-neutral-500 basis-full italic">
             Nothing to sync yet — no recurring call has a Calendar link on file. Add one from an account's drawer (＋ Add Recurring Call), then sync again.
           </p>
         ) : (
-          <p className="text-xs text-neutral-500 max-w-xs">
+          <p className="text-xs text-neutral-500 basis-full">
             {syncResult.synced} synced from Calendar
             {syncResult.skippedNoLink > 0 ? `, ${syncResult.skippedNoLink} skipped (no calendar link)` : ''}
             {syncResult.failed > 0 && (
@@ -4138,8 +4138,8 @@ function RecurringCallsUtilityButton({ rows, accounts, onImported }) {
       {open && (
         <Drawer title="Recurring Calls Utilities" subtitle="Export, template round-trip, and calendar sync/discovery for this section" onClose={() => setOpen(false)}>
           <div className="flex flex-col gap-3">
-            <div className="flex items-center gap-2 bg-neutral-50 border border-neutral-200 rounded-lg px-2.5 py-1.5">
-              <button onClick={() => exportRecurringCallsExcel(rows)} disabled={rows.length === 0} className="btn btn-sm btn-secondary">⬇ Export to Excel</button>
+            <div className="flex flex-wrap items-center gap-2 bg-neutral-50 border border-neutral-200 rounded-lg px-2.5 py-2">
+              <button onClick={() => exportRecurringCallsExcel(rows)} disabled={rows.length === 0} className="btn btn-sm btn-secondary whitespace-nowrap">⬇ Export to Excel</button>
               <RecurringCallsExportButtons accounts={accounts} onImported={onImported} />
             </div>
             <div className="bg-neutral-50 border border-neutral-200 rounded-lg px-2.5 py-1.5">
@@ -6238,6 +6238,9 @@ export default function AccountHealthDashboard() {
           <SectionCard title="Ticket Activity" description="Trailing 12 months, opened vs. closed, across your whole portfolio" defaultExpanded={false}>
             <TicketActivityHeatmap accounts={accounts} />
           </SectionCard>
+          <SectionCard title="Task Activity" description="Open, overdue and closed HubSpot tasks on your accounts, with a 12-month volume chart and opened/closed calendars — the same reporting as the Tasks tab" defaultExpanded={false}>
+            <TasksReport />
+          </SectionCard>
           <SectionCard title="Enhancement Requests" description="Every open ticket categorized or titled as an Enhancement, portfolio-wide — broader than the Enhancement Requests: Top 3 section above" defaultExpanded={false}>
             <EnhancementRequestsSection accounts={accounts} />
           </SectionCard>
@@ -6291,10 +6294,6 @@ export default function AccountHealthDashboard() {
 
           <SectionCard title="Ticket Triage (AI)" description="AI priority, reason and next step for every open (non-enhancement) ticket across your accounts — check the ones to act on and push the priority to HubSpot" defaultExpanded={false}>
             <PortfolioTriageSection onOpenAccount={(id) => { const a = accounts.find((x) => x.hubspot_company_id === id); if (a) setSelected(a); }} />
-          </SectionCard>
-
-          <SectionCard title="Tasks" description="Open, overdue, and recently closed HubSpot tasks on your accounts — a daily trend, captured on each Refresh and whenever the Tasks tab loads" defaultExpanded={false}>
-            <TasksReport />
           </SectionCard>
 
           <SectionCard

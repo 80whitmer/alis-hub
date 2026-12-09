@@ -63,7 +63,7 @@ export default function EmailWaiting({ onCreated, onError }) {
                   <span className={`shrink-0 w-12 text-xs tabular-nums ${t.daysWaiting >= 7 ? 'text-red-700' : 'text-amber-700'}`}>{t.daysWaiting}d</span>
                   <span className="font-medium shrink-0">{t.companyName}</span>
                   <a href={t.url} target="_blank" rel="noreferrer" className="truncate text-primary-600 hover:underline">{t.subject || '(no subject)'}</a>
-                  <button type="button" className="ml-auto shrink-0 text-xs px-2 py-1 rounded border border-neutral-300 hover:bg-neutral-100 disabled:opacity-50" disabled={!!busy[t.threadId]} onClick={() => createTask(t)}>
+                  <button type="button" className="ml-auto shrink-0 btn-quiet" disabled={!!busy[t.threadId]} onClick={() => createTask(t)}>
                     {busy[t.threadId] === 'done' ? 'Task created' : busy[t.threadId] === 'saving' ? 'Creating…' : 'Create task'}
                   </button>
                 </li>

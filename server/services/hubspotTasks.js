@@ -72,7 +72,7 @@ function chunk(arr, size) {
 
 // HubSpot-defined association type: Task -> Company.
 const TASK_TO_COMPANY = 192;
-const TASK_PROPERTIES = ['hs_task_subject', 'hs_task_body', 'hs_timestamp', 'hs_task_status', 'hs_task_priority', 'hs_task_type', 'hubspot_owner_id', 'hs_createdate'];
+const TASK_PROPERTIES = ['hs_task_subject', 'hs_task_body', 'hs_timestamp', 'hs_task_status', 'hs_task_priority', 'hs_task_type', 'hubspot_owner_id', 'hs_createdate', 'hs_task_completion_date'];
 const PRIORITIES = new Set(['NONE', 'LOW', 'MEDIUM', 'HIGH']);
 
 // ── My companies (cached) ────────────────────────────────────────────────
@@ -197,6 +197,42 @@ async function listOpenTasks() {
   shaped.sort((a, b) => (a.dueAt || '9999').localeCompare(b.dueAt || '9999'));
   recordTaskSnapshot({ tasks: shaped });
   return { ownerId: String(ownerId), tasks: shaped };
+}
+
+// ── Activity (opened / closed per day) ───────────────────────────────────
+// Slim {createdAt, closedAt} list for the Tasks tab's calendar heatmaps: tasks
+// created or completed in the last 12 months, plus everything still open, for my accounts or owned by me.
+// Cached for 30 minutes (it is a few dozen search calls).
+const ACTIVITY_TTL_MS = 30 * 60 * 1000;
+let activityCache = null;
+
+async function getTaskActivity({ force = false } = {}) {
+  if (!force && activityCache && Date.now() - activityCache.at < ACTIVITY_TTL_MS) return activityCache.items;
+  const ownerId = await getOwnerId();
+  const companies = await getMyCompanies();
+  const since = String(Date.now() - 365 * 86400000);
+  const scopes = [
+    ...chunk(companies.map((c) => c.id), 100).map((batch) => [{ propertyName: 'associations.company', operator: 'IN', values: batch }]),
+    [{ propertyName: 'hubspot_owner_id', operator: 'EQ', value: String(ownerId) }],
+  ];
+  const created = { propertyName: 'hs_createdate', operator: 'GTE', value: since };
+  const closed = [{ propertyName: 'hs_task_status', operator: 'EQ', value: 'COMPLETED' }, { propertyName: 'hs_task_completion_date', operator: 'GTE', value: since }];
+  const byId = new Map();
+  for (const scope of scopes) {
+    // Everything still open (any age) so older open tasks count toward the backlog line.
+    for (const extra of [created, closed, undefined]) {
+      for (const t of await (extra ? searchOpenTasks(scope, extra) : searchOpenTasks(scope))) {
+        const p = t.properties || {};
+        byId.set(t.id, {
+          createdAt: p.hs_createdate || null,
+          closedAt: p.hs_task_status === 'COMPLETED' ? (p.hs_task_completion_date || p.hs_lastmodifieddate || null) : null,
+        });
+      }
+    }
+  }
+  const items = [...byId.values()];
+  activityCache = { at: Date.now(), items };
+  return items;
 }
 
 // ── Reporting snapshots ──────────────────────────────────────────────────
@@ -336,4 +372,4 @@ async function completeTasks(ids) {
   return { completed, failed };
 }
 
-module.exports = { getMyCompanies, listOpenTasks, createTask, updateTask, completeTasks, createNote, snapshotTasksNow };
+module.exports = { getTaskActivity, getMyCompanies, listOpenTasks, createTask, updateTask, completeTasks, createNote, snapshotTasksNow };
