@@ -158,9 +158,15 @@ function NotesEditor({ html, onChange }) {
     emit();
   }
 
+  // Links inside an editable box don't navigate on a plain click, so Ctrl/Cmd+click opens them.
+  function onClick(e) {
+    const a = e.target.closest && e.target.closest('a[href]');
+    if (a && (e.ctrlKey || e.metaKey)) { e.preventDefault(); window.open(a.getAttribute('href'), '_blank', 'noopener'); }
+  }
+
   return (
-    <div ref={ref} contentEditable suppressContentEditableWarning onInput={emit} onKeyDown={onKeyDown} onPaste={onPaste}
-      data-placeholder="Notes / next step detail — select text and press Ctrl+K to make a link"
+    <div ref={ref} contentEditable suppressContentEditableWarning onInput={emit} onKeyDown={onKeyDown} onPaste={onPaste} onClick={onClick}
+      data-placeholder="Notes / next step detail — select text and press Ctrl+K to make a link. Ctrl+click a link to open it."
       className="w-full min-h-[5rem] border border-neutral-300 rounded px-2 py-1 text-sm focus:outline-none focus:border-primary-500 whitespace-pre-wrap break-words [&_a]:text-primary-600 [&_a]:underline empty:before:content-[attr(data-placeholder)] empty:before:text-neutral-400" />
   );
 }
