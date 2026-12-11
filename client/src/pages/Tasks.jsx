@@ -90,57 +90,79 @@ function cleanTitle(text, dueText) {
   return t.replace(/\s+/g, ' ').trim();
 }
 
-// Task notes are stored in HubSpot as HTML so links render cleanly there. In the editor they are
-// plain text with [label](url) markers, converted both ways here.
 function htmlToText(html) {
   if (!html) return '';
   if (!/[<&]/.test(html)) return html;
   const withBreaks = html.replace(/<br\s*\/?>/gi, '\n').replace(/<\/(div|p|li)>/gi, '\n');
   const doc = new DOMParser().parseFromString(withBreaks, 'text/html');
-  doc.querySelectorAll('a[href]').forEach((a) => {
-    const href = a.getAttribute('href');
-    const label = a.textContent || href;
-    a.replaceWith(doc.createTextNode(label === href ? href : `[${label}](${href})`));
-  });
   return (doc.body.textContent || '').replace(/\n{3,}/g, '\n\n').trim();
 }
 
-const MD_LINK = /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g;
+// ── task notes: stored in HubSpot as HTML, edited in a tiny rich-text box ──
 const escHtml = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const BLOCKS = new Set(['DIV', 'P', 'LI', 'UL', 'OL']);
+const isUrl = (u) => /^https?:\/\/\S+$/.test(u);
 
-// Plain text -> what we send to HubSpot. No links = unchanged plain text; otherwise HTML with <a href>.
-function textToHtml(text) {
-  if (!new RegExp(MD_LINK.source).test(text)) return text;
+// Reduce any HTML (HubSpot's, or the editor's) to text + <br> + <a href>. Plain text passes through.
+function cleanNotesHtml(html) {
+  if (!html) return '';
+  const doc = new DOMParser().parseFromString(/[<&]/.test(html) ? html : escHtml(html).replace(/\r?\n/g, '<br>'), 'text/html');
   let out = '';
-  let last = 0;
-  for (const m of text.matchAll(MD_LINK)) {
-    out += escHtml(text.slice(last, m.index)) + `<a href="${escHtml(m[2])}">${escHtml(m[1])}</a>`;
-    last = m.index + m[0].length;
-  }
-  out += escHtml(text.slice(last));
-  return out.replace(/\r?\n/g, '<br>');
+  const brEnd = () => out === '' || out.endsWith('<br>');
+  const walk = (n) => {
+    if (n.nodeType === 3) { out += escHtml(n.nodeValue.replace(/\u00a0/g, ' ')); return; }
+    if (n.nodeType !== 1) return;
+    const tag = n.tagName;
+    if (tag === 'BR') { out += '<br>'; return; }
+    if (tag === 'A' && isUrl(n.getAttribute('href') || '')) {
+      out += `<a href="${escHtml(n.getAttribute('href'))}">`;
+      n.childNodes.forEach(walk);
+      out += '</a>';
+      return;
+    }
+    const block = BLOCKS.has(tag);
+    if (block && !brEnd()) out += '<br>';
+    n.childNodes.forEach(walk);
+    if (block && !brEnd()) out += '<br>';
+  };
+  doc.body.childNodes.forEach(walk);
+  return out.replace(/(<br>){3,}/g, '<br><br>').replace(/^(<br>)+|(<br>)+$/g, '');
 }
 
-// Preview text with [label](url) collapsed to just the label.
-const stripLinks = (t) => t.replace(MD_LINK, '$1');
+// What we send to HubSpot: plain text if there are no links, otherwise the cleaned HTML.
+const notesForHubspot = (clean) => (clean.includes('<a ') ? clean : htmlToText(clean));
 
-// Ctrl/Cmd+K in a notes box: wrap the selection as [text](url). Uses a URL on the clipboard if there
-// is one, otherwise asks for it.
-async function linkShortcut(e, value, setValue) {
-  if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'k') return;
-  e.preventDefault();
-  const el = e.target;
-  const start = el.selectionStart;
-  const end = el.selectionEnd;
-  let url = '';
-  try { url = (await navigator.clipboard.readText()).trim(); } catch { /* clipboard blocked */ }
-  if (!/^https?:\/\/\S+$/.test(url)) url = (window.prompt('Link URL', 'https://') || '').trim();
-  if (!/^https?:\/\/\S+$/.test(url)) return;
-  const label = value.slice(start, end) || url;
-  const next = `${value.slice(0, start)}[${label}](${url})${value.slice(end)}`;
-  setValue(next);
-  const caret = start + label.length + url.length + 4;
-  requestAnimationFrame(() => { el.focus(); el.setSelectionRange(caret, caret); });
+function NotesEditor({ html, onChange }) {
+  const ref = useRef(null);
+  useEffect(() => { if (ref.current) ref.current.innerHTML = html; }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const emit = () => onChange(cleanNotesHtml(ref.current.innerHTML));
+
+  async function onKeyDown(e) {
+    if (!((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k')) return;
+    e.preventDefault();
+    let url = '';
+    try { url = (await navigator.clipboard.readText()).trim(); } catch { /* clipboard blocked */ }
+    if (!isUrl(url)) url = (window.prompt('Link URL', 'https://') || '').trim();
+    if (!isUrl(url)) return;
+    ref.current.focus();
+    if (window.getSelection().isCollapsed) document.execCommand('insertHTML', false, `<a href="${escHtml(url)}">${escHtml(url)}</a>&nbsp;`);
+    else document.execCommand('createLink', false, url);
+    emit();
+  }
+
+  function onPaste(e) {
+    e.preventDefault();
+    const text = e.clipboardData.getData('text/plain');
+    if (isUrl(text.trim()) && !window.getSelection().isCollapsed) document.execCommand('createLink', false, text.trim());
+    else document.execCommand('insertText', false, text);
+    emit();
+  }
+
+  return (
+    <div ref={ref} contentEditable suppressContentEditableWarning onInput={emit} onKeyDown={onKeyDown} onPaste={onPaste}
+      data-placeholder="Notes / next step detail — select text and press Ctrl+K to make a link"
+      className="w-full min-h-[5rem] border border-neutral-300 rounded px-2 py-1 text-sm focus:outline-none focus:border-primary-500 whitespace-pre-wrap break-words [&_a]:text-primary-600 [&_a]:underline empty:before:content-[attr(data-placeholder)] empty:before:text-neutral-400" />
+  );
 }
 
 async function api(path, options) {
@@ -283,7 +305,8 @@ function TaskRow({ task, onChange, onError, selectMode = false, selected = false
   const [editing, setEditing] = useState(false);
   const [subject, setSubject] = useState(task.subject);
   const bodyText = useMemo(() => htmlToText(task.body), [task.body]);
-  const [body, setBody] = useState(bodyText);
+  const cleanBody = useMemo(() => cleanNotesHtml(task.body), [task.body]);
+  const [body, setBody] = useState(cleanBody);
   const [dueStr, setDueStr] = useState(task.dueAt ? toInput(new Date(task.dueAt)) : '');
   const [high, setHigh] = useState(task.priority === 'HIGH');
   const due = task.dueAt ? new Date(task.dueAt) : null;
@@ -306,7 +329,7 @@ function TaskRow({ task, onChange, onError, selectMode = false, selected = false
     const fields = {};
     const opt = {};
     if (subject.trim() && subject.trim() !== task.subject) { fields.subject = subject.trim(); opt.subject = subject.trim(); }
-    if (body !== bodyText) { fields.body = textToHtml(body); opt.body = fields.body; }
+    if (body !== cleanBody) { fields.body = notesForHubspot(body); opt.body = fields.body; }
     const curDue = task.dueAt ? toInput(new Date(task.dueAt)) : '';
     if (dueStr && dueStr !== curDue) {
       const base = due || atNine(new Date());
@@ -342,7 +365,7 @@ function TaskRow({ task, onChange, onError, selectMode = false, selected = false
               : <span className="text-neutral-400">No company</span>}
             {task.companies.length > 2 && <span className="text-neutral-400">+{task.companies.length - 2}</span>}
             {task.ownerName !== 'Me' && <span className="px-1.5 rounded bg-neutral-100 text-neutral-600">{task.ownerName}</span>}
-            {bodyText && !editing && <span className="text-neutral-400 truncate max-w-xs">&ndash; {stripLinks(bodyText).split('\n')[0]}</span>}
+            {bodyText && !editing && <span className="text-neutral-400 truncate max-w-xs">&ndash; {bodyText.split('\n')[0]}</span>}
           </div>
         </div>
         <div className="flex items-center gap-2 shrink-0">
@@ -359,7 +382,7 @@ function TaskRow({ task, onChange, onError, selectMode = false, selected = false
       {editing && (
         <div className="mt-2 ml-7 space-y-2">
           <input className="w-full border border-neutral-300 rounded px-2 py-1 text-sm" value={subject} onChange={(e) => setSubject(e.target.value)} />
-          <textarea className="w-full border border-neutral-300 rounded px-2 py-1 text-sm h-20" placeholder="Notes / next step detail — select text and press Ctrl+K to make a link" value={body} onChange={(e) => setBody(e.target.value)} onKeyDown={(e) => linkShortcut(e, body, setBody)} />
+          <NotesEditor html={cleanBody} onChange={setBody} />
           <div className="flex items-center gap-3 text-xs">
             <label className="flex items-center gap-1">Due <input type="date" className="border border-neutral-300 rounded px-1 py-0.5" value={dueStr} onChange={(e) => setDueStr(e.target.value)} /></label>
             <label className="flex items-center gap-1"><input type="checkbox" checked={high} onChange={(e) => setHigh(e.target.checked)} /> High priority</label>
