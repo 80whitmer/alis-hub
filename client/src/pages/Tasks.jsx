@@ -90,12 +90,57 @@ function cleanTitle(text, dueText) {
   return t.replace(/\s+/g, ' ').trim();
 }
 
+// Task notes are stored in HubSpot as HTML so links render cleanly there. In the editor they are
+// plain text with [label](url) markers, converted both ways here.
 function htmlToText(html) {
   if (!html) return '';
   if (!/[<&]/.test(html)) return html;
   const withBreaks = html.replace(/<br\s*\/?>/gi, '\n').replace(/<\/(div|p|li)>/gi, '\n');
   const doc = new DOMParser().parseFromString(withBreaks, 'text/html');
+  doc.querySelectorAll('a[href]').forEach((a) => {
+    const href = a.getAttribute('href');
+    const label = a.textContent || href;
+    a.replaceWith(doc.createTextNode(label === href ? href : `[${label}](${href})`));
+  });
   return (doc.body.textContent || '').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+const MD_LINK = /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g;
+const escHtml = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+// Plain text -> what we send to HubSpot. No links = unchanged plain text; otherwise HTML with <a href>.
+function textToHtml(text) {
+  if (!new RegExp(MD_LINK.source).test(text)) return text;
+  let out = '';
+  let last = 0;
+  for (const m of text.matchAll(MD_LINK)) {
+    out += escHtml(text.slice(last, m.index)) + `<a href="${escHtml(m[2])}">${escHtml(m[1])}</a>`;
+    last = m.index + m[0].length;
+  }
+  out += escHtml(text.slice(last));
+  return out.replace(/\r?\n/g, '<br>');
+}
+
+// Preview text with [label](url) collapsed to just the label.
+const stripLinks = (t) => t.replace(MD_LINK, '$1');
+
+// Ctrl/Cmd+K in a notes box: wrap the selection as [text](url). Uses a URL on the clipboard if there
+// is one, otherwise asks for it.
+async function linkShortcut(e, value, setValue) {
+  if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'k') return;
+  e.preventDefault();
+  const el = e.target;
+  const start = el.selectionStart;
+  const end = el.selectionEnd;
+  let url = '';
+  try { url = (await navigator.clipboard.readText()).trim(); } catch { /* clipboard blocked */ }
+  if (!/^https?:\/\/\S+$/.test(url)) url = (window.prompt('Link URL', 'https://') || '').trim();
+  if (!/^https?:\/\/\S+$/.test(url)) return;
+  const label = value.slice(start, end) || url;
+  const next = `${value.slice(0, start)}[${label}](${url})${value.slice(end)}`;
+  setValue(next);
+  const caret = start + label.length + url.length + 4;
+  requestAnimationFrame(() => { el.focus(); el.setSelectionRange(caret, caret); });
 }
 
 async function api(path, options) {
@@ -261,7 +306,7 @@ function TaskRow({ task, onChange, onError, selectMode = false, selected = false
     const fields = {};
     const opt = {};
     if (subject.trim() && subject.trim() !== task.subject) { fields.subject = subject.trim(); opt.subject = subject.trim(); }
-    if (body !== bodyText) { fields.body = body; opt.body = body; }
+    if (body !== bodyText) { fields.body = textToHtml(body); opt.body = fields.body; }
     const curDue = task.dueAt ? toInput(new Date(task.dueAt)) : '';
     if (dueStr && dueStr !== curDue) {
       const base = due || atNine(new Date());
@@ -297,7 +342,7 @@ function TaskRow({ task, onChange, onError, selectMode = false, selected = false
               : <span className="text-neutral-400">No company</span>}
             {task.companies.length > 2 && <span className="text-neutral-400">+{task.companies.length - 2}</span>}
             {task.ownerName !== 'Me' && <span className="px-1.5 rounded bg-neutral-100 text-neutral-600">{task.ownerName}</span>}
-            {bodyText && !editing && <span className="text-neutral-400 truncate max-w-xs">&ndash; {bodyText.split('\n')[0]}</span>}
+            {bodyText && !editing && <span className="text-neutral-400 truncate max-w-xs">&ndash; {stripLinks(bodyText).split('\n')[0]}</span>}
           </div>
         </div>
         <div className="flex items-center gap-2 shrink-0">
@@ -314,7 +359,7 @@ function TaskRow({ task, onChange, onError, selectMode = false, selected = false
       {editing && (
         <div className="mt-2 ml-7 space-y-2">
           <input className="w-full border border-neutral-300 rounded px-2 py-1 text-sm" value={subject} onChange={(e) => setSubject(e.target.value)} />
-          <textarea className="w-full border border-neutral-300 rounded px-2 py-1 text-sm h-20" placeholder="Notes / next step detail" value={body} onChange={(e) => setBody(e.target.value)} />
+          <textarea className="w-full border border-neutral-300 rounded px-2 py-1 text-sm h-20" placeholder="Notes / next step detail — select text and press Ctrl+K to make a link" value={body} onChange={(e) => setBody(e.target.value)} onKeyDown={(e) => linkShortcut(e, body, setBody)} />
           <div className="flex items-center gap-3 text-xs">
             <label className="flex items-center gap-1">Due <input type="date" className="border border-neutral-300 rounded px-1 py-0.5" value={dueStr} onChange={(e) => setDueStr(e.target.value)} /></label>
             <label className="flex items-center gap-1"><input type="checkbox" checked={high} onChange={(e) => setHigh(e.target.checked)} /> High priority</label>
