@@ -4,6 +4,7 @@ import { formatLocalTime } from '../utils/timezone';
 import BackToTopButton from '../components/BackToTopButton';
 import AcuityHistoryDownloads from '../components/AcuityHistoryDownloads';
 import EvalHistoryDownloads from '../components/EvalHistoryDownloads';
+import EvalAnswerAnalysisDownloads from '../components/EvalAnswerAnalysisDownloads';
 import ActivityCheckReport from '../components/ActivityCheckReport';
 import RetCarePointsReport from '../components/RetCarePointsReport';
 import AbstCrosswalkDrawerDetail from '../components/AbstCrosswalkDrawerDetail';
@@ -188,6 +189,10 @@ function JobDrawer({ jobId, onClose }) {
             job.status === 'done'
               ? <EvalHistoryDownloads jobId={job.id} />
               : <p className="text-sm text-neutral-400">The report will be available to download once the job completes.</p>
+          ) : job?.type === 'evaluation-answer-analysis' ? (
+            job.status === 'done'
+              ? <EvalAnswerAnalysisDownloads jobId={job.id} />
+              : <p className="text-sm text-neutral-400">The analysis will be available to download once the job completes.</p>
           ) : job?.type === 'crm-id-audit-bulk' ? (
             <CrmIdAuditBulkDetail job={job} pct={pct} />
           ) : job?.type === 'care-item-reporting-label' || job?.type === 'care-item-assistance-level' ? (

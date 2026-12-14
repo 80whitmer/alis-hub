@@ -782,6 +782,85 @@
       }
     },
     {
+      "id": "evaluation-answer-analysis",
+      "name": "Evaluation Answer Analysis",
+      "description": "Finds every resident whose evaluation has a given answer to a given evaluation question, with the points that answer carried — built for scoping an over-weighted answer. Enter a corrected weight to also get points overstated, adjusted points and an estimated care level / fee impact. Whole account by default, or limit to specific communities. Evaluations with no answer detail (drafts, anything ALIS doesn't return) are listed separately so nobody is silently missed.",
+      "category": "reporting",
+      "icon": "🔎",
+      "timeout": 900000,
+      "scriptPath": "./evalAnswerAnalysisJob.js",
+      "inputSchema": {
+        "type": "object",
+        "title": "Evaluation Answer Analysis",
+        "properties": {
+          "companyName": { "type": "string", "title": "Company / Account Name", "examples": ["Leisure Care LLC"] },
+          "companyHost": {
+            "type": "string",
+            "title": "ALIS Company Host (subdomain)",
+            "description": "The subdomain root of this company's ALIS URL (e.g. \"leisurecare\" for leisurecare.alisonline.com).",
+            "examples": ["leisurecare"]
+          },
+          "question": {
+            "type": "string",
+            "title": "Evaluation Question",
+            "description": "The question's wording (or enough of it to be unique) or its ID. If it doesn't match exactly one question the job stops and lists the closest scored questions.",
+            "examples": ["Medication Management"]
+          },
+          "answers": {
+            "type": "string",
+            "title": "Answer(s) (optional)",
+            "description": "The answer wording or ID to find. Separate several with a semicolon. Leave blank to list every resident who answered the question at all (the Answer Distribution tab shows the split).",
+            "examples": ["Requires staff administration"]
+          },
+          "correctWeight": {
+            "type": "number",
+            "title": "Correct Weight (optional)",
+            "description": "What that answer should be worth in points. Turns on Points Overstated, Adjusted Points and the estimated care level / fee impact.",
+            "examples": [10]
+          },
+          "weightAsScored": {
+            "type": "number",
+            "title": "Weight As Scored (optional)",
+            "description": "What the answer was actually worth when the evaluations were scored. Only needed if the question's weight has already been fixed in ALIS (so today's weight is no longer the overweighted one). Defaults to the current weight."
+          },
+          "startDate": {
+            "type": "string",
+            "title": "Start Date (optional, YYYY-MM-DD)",
+            "description": "Only evaluations dated on or after this day. Blank = all history.",
+            "examples": ["2026-01-01"]
+          },
+          "endDate": {
+            "type": "string",
+            "title": "End Date (optional, YYYY-MM-DD)",
+            "examples": ["2026-12-31"]
+          },
+          "mostCurrentOnly": {
+            "type": "boolean",
+            "title": "Most current evaluation only",
+            "description": "Check to see only each resident's active evaluation (who is being over-charged today). Leave unchecked to see every evaluation in the range (who was over-charged, and since when)."
+          },
+          "currentResidentsOnly": {
+            "type": "boolean",
+            "title": "Current residents only",
+            "description": "Check to leave out residents who have moved out. Leave unchecked if moved-out residents may also be owed a correction."
+          },
+          "communities": {
+            "type": "array",
+            "title": "Communities (optional)",
+            "description": "Leave empty to include every community on the host (excluding Training and canceled/suspended). Give the ALIS Community ID, or just the community name (exact or a unique partial match). A community that can't be matched stops the run rather than being silently skipped.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string", "title": "Community Name", "examples": ["Empress Senior Living"] },
+                "communityId": { "type": "string", "title": "ALIS Community ID", "examples": ["472"] }
+              }
+            }
+          }
+        },
+        "required": ["companyName", "companyHost", "question"]
+      }
+    },
+    {
       "id": "activity-check",
       "name": "Confirm Activity Check",
       "description": "Before cancelling a community's ALIS (e.g. the incoming operator is not continuing the system), check whether staff are still using it. Pulls staff last-login times and med-pass (eMAR) records for the chosen communities over the last N hours (default 72), plus care-task charting and resident notes as supporting signals, and returns a verdict per community: CLEAR TO CANCEL (no activity at all), REACH OUT FIRST (activity found - someone is still working in it), or REVIEW (no med passes but other activity, or data could not be read). Read-only - changes nothing in ALIS.",

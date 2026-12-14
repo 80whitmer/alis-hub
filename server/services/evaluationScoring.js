@@ -166,4 +166,32 @@ function computeCarePoints(retXml, configCatalog, evaluationConfigurationId) {
   return { total, answeredQuestions: answers.length, matchedQuestions, byQuestion };
 }
 
-module.exports = { parseEvaluationConfigXml, buildConfigCatalog, parseRetXml, computeCarePoints };
+/**
+ * Like parseRetXml, but keeps multi-select questions intact:
+ * { [questionId]: { answerIds: [], notes } }. parseRetXml reads only the first
+ * <Answer> per question (fine for the single-answer scoring it was built for);
+ * anything that has to ask "did this resident pick answer X" needs every one.
+ */
+function parseRetAnswerSets(xml) {
+  const out = {};
+  if (!xml) return out;
+  let doc;
+  try {
+    doc = parser.parse(xml);
+  } catch {
+    return out;
+  }
+  for (const domain of asArray(doc?.Evaluation?.Domain)) {
+    for (const q of asArray(domain?.Question)) {
+      const id = q['@_Id'];
+      if (!id) continue;
+      out[id] = {
+        answerIds: asArray(q.Answer).map((a) => a['@_Id']).filter(Boolean),
+        notes: typeof q.Notes === 'string' ? q.Notes : (q.Notes?.['#text'] ?? null),
+      };
+    }
+  }
+  return out;
+}
+
+module.exports = { parseEvaluationConfigXml, buildConfigCatalog, parseRetXml, parseRetAnswerSets, computeCarePoints };
