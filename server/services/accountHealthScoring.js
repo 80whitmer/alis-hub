@@ -37,6 +37,43 @@ function bandFor(score) {
 }
 
 /**
+ * HubSpot task hygiene (Dec 2026, Aaron: tasks are the tactical next steps,
+ * tickets carry project work). serviceHealth.overdueTaskCount / lastTaskActivityAt
+ * come from hubspotTasks.js's getTaskStatsForAccounts (Home Office + its
+ * communities), stamped on at refresh. Scored on overdue work and on how
+ * stale task activity is rather than raw open/closed counts — a big open
+ * list isn't bad on its own, an unattended one is. An account that has
+ * never had a task (lastTaskActivityAt null) isn't penalized for staleness
+ * so nobody is marked down just for not having adopted tasks yet. Capped at
+ * 20 together. Staleness is computed from the date at read time, so it keeps
+ * aging between refreshes.
+ */
+const TASK_STALE_WARN_DAYS = 60;
+const TASK_STALE_BAD_DAYS = 120;
+const TASK_PENALTY_CAP = 20;
+
+function taskStaleDays(serviceHealth, now = Date.now()) {
+  const at = serviceHealth?.lastTaskActivityAt;
+  if (!at) return null;
+  const t = new Date(at).getTime();
+  return Number.isNaN(t) ? null : Math.floor((now - t) / 86400000);
+}
+
+function scoreTaskHealth(serviceHealth) {
+  let penalty = 0;
+  const overdue = serviceHealth?.overdueTaskCount || 0;
+  if (overdue >= 6) penalty += 15;
+  else if (overdue >= 3) penalty += 10;
+  else if (overdue >= 1) penalty += 5;
+  const stale = taskStaleDays(serviceHealth);
+  if (stale != null) {
+    if (stale > TASK_STALE_BAD_DAYS) penalty += 10;
+    else if (stale > TASK_STALE_WARN_DAYS) penalty += 5;
+  }
+  return Math.min(TASK_PENALTY_CAP, penalty);
+}
+
+/**
  * Ticket-aging thresholds (30/45/90 days) match the ones already
  * established elsewhere in this app — qbrFlags.js flags a ticket aging
  * past 90 days as a RISK; HUBSPOT_BRIDGE_SCHEMA.md's example uses a 30-45
@@ -72,6 +109,8 @@ function scoreServiceHealth(serviceHealth) {
   // shape as escalations just above it.
   const alisPayOpen = serviceHealth.alisPayOpenCount || 0;
   score -= Math.min(20, alisPayOpen * 5);
+
+  score -= scoreTaskHealth(serviceHealth);
 
   return Math.max(0, Math.min(100, Math.round(score)));
 }
@@ -287,6 +326,15 @@ function explainRisk({ serviceHealth, financialHealth, aging, dsoDays, arrCents 
   const alisPayOpen = serviceHealth?.alisPayOpenCount || 0;
   if (alisPayOpen > 0) {
     reasons.push(`${alisPayOpen} open ALIS Pay ticket${alisPayOpen === 1 ? '' : 's'}`);
+  }
+
+  const overdueTasks = serviceHealth?.overdueTaskCount || 0;
+  if (overdueTasks > 0) {
+    reasons.push(`${overdueTasks} overdue task${overdueTasks === 1 ? '' : 's'}`);
+  }
+  const staleDays = taskStaleDays(serviceHealth);
+  if (staleDays != null && staleDays > TASK_STALE_WARN_DAYS) {
+    reasons.push(`No task activity in ${staleDays} days`);
   }
 
   if (aging?.totalCents > 0) {

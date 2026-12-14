@@ -34,11 +34,11 @@ import { exportTeamAmPortfolioExcel, exportTeamAmAccountsTable } from '../utils/
 import { exportAllDeals } from '../utils/allDealsExport';
 import { exportArrAddedDeals } from '../utils/arrAddedDealsExport';
 
-// 13 data columns + the trailing Account Truth column, on the Accounts
+// 15 data columns + the trailing Account Truth column, on the Accounts
 // table below — kept in sync with that table's own <thead> by hand (same
 // convention as alis-product-ops' ACCOUNT_COLUMNS), used as the expanded
 // Key Contacts row's colSpan.
-const ACCOUNT_TABLE_COLUMNS = 14;
+const ACCOUNT_TABLE_COLUMNS = 16;
 
 function currencyStr(cents) {
   return ((cents || 0) / 100).toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -5038,6 +5038,8 @@ export default function TeamAmDashboard() {
                     <SortableHeader label="Health" column="health_score" sort={sort} onSort={toggleSort} className="pr-4" />
                     <SortableHeader label="Open Tickets" column="open_ticket_count" sort={sort} onSort={toggleSort} className="pr-4" />
                     <SortableHeader label="Closed Tickets" column="closed_ticket_count" sort={sort} onSort={toggleSort} className="pr-4" />
+                    <SortableHeader label="Open Tasks" title="Open HubSpot tasks on this account and its communities" column="open_task_count" sort={sort} onSort={toggleSort} className="pr-4" />
+                    <SortableHeader label="Closed Tasks" title="Completed HubSpot tasks (all-time) on this account and its communities" column="closed_task_count" sort={sort} onSort={toggleSort} className="pr-4" />
                     <SortableHeader label="ARR" column="arr_cents" sort={sort} onSort={toggleSort} className="pr-4" />
                     <SortableHeader label="Booked ARR added (at capacity)" title={`Booked ARR from deals closed-won this year, valued at capacity: (AL capacity x AL rate + IL capacity x IL rate) x 12, from each deal's ARR (Total Potential Value). Not billed revenue, so it can exceed the ARR column, which is current billing (MRR x 12). Cancellations and transitions lower ARR but never reduce this figure. Deals closed in ${new Date().getFullYear()}.`} column="arr_added_this_year_cents" sort={sort} onSort={toggleSort} className="pr-4" />
                     <SortableHeader label="Aging Balance" column="aging_total_cents" sort={sort} onSort={toggleSort} className="pr-4" />
@@ -5100,6 +5102,8 @@ export default function TeamAmDashboard() {
                       <td className="py-2 pr-4"><ScoreBadge score={a.health_score} band={a.health_band} /></td>
                       <td className="py-2 pr-4">{a.open_ticket_count ?? 0}</td>
                       <td className="py-2 pr-4">{a.closed_ticket_count ?? 0}</td>
+                      <td className="py-2 pr-4 text-neutral-500">{a.open_task_count ?? '—'}</td>
+                      <td className="py-2 pr-4 text-neutral-500">{a.closed_task_count ?? '—'}</td>
                       <td className="py-2 pr-4">{currencyStr(a.arr_cents)}</td>
                       <td className="py-2 pr-4 text-neutral-500">{a.arr_added_this_year_cents ? currencyStr(a.arr_added_this_year_cents) : '—'}</td>
                       <td className="py-2 pr-4 text-neutral-500">{a.aging_total_cents != null ? currencyStr(a.aging_total_cents) : '—'}</td>

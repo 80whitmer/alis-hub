@@ -391,6 +391,8 @@ async function initDb() {
       enhancement_top_count    INTEGER,
       enhancement_lesser_count INTEGER,
       other_open_ticket_count  INTEGER,
+      open_task_count      INTEGER,
+      closed_task_count    INTEGER,
       alis_escalation_open_count INTEGER,
       active_community_count  INTEGER,
       total_capacity          INTEGER,
@@ -465,6 +467,15 @@ async function initDb() {
     db.run(`ALTER TABLE account_health_snapshots ADD COLUMN other_open_ticket_count INTEGER;`);
   } catch {
     // Column already exists — fine.
+  }
+  for (const table of ['account_health_snapshots', 'team_am_snapshots']) {
+    for (const col of ['open_task_count', 'closed_task_count']) {
+      try {
+        db.run(`ALTER TABLE ${table} ADD COLUMN ${col} INTEGER;`);
+      } catch {
+        // Column already exists — fine.
+      }
+    }
   }
   try {
     db.run(`ALTER TABLE account_health_snapshots ADD COLUMN alis_escalation_open_count INTEGER;`);
@@ -817,6 +828,8 @@ async function initDb() {
       enhancement_top_count    INTEGER,
       enhancement_lesser_count INTEGER,
       other_open_ticket_count  INTEGER,
+      open_task_count      INTEGER,
+      closed_task_count    INTEGER,
       alis_escalation_open_count INTEGER,
       active_community_count  INTEGER,
       health_score         INTEGER,
@@ -1970,7 +1983,7 @@ function upsertAccountHealthSnapshot({
   hubspotCompanyId, companyName, lifecycleStage, serviceHealth, financialHealth,
   openTicketCount, closedTicketCount, openDealCount, openDealValueCents, arrCents, arrAddedThisYearCents, arrPersonallyClosedThisYearCents,
   enhancementTopCount, enhancementLesserCount, otherOpenTicketCount, alisEscalationOpenCount, activeCommunityCount, healthScore, healthBand,
-  tier, lastActivityDate, pinnedNoteId, products, package: pkg, hubspotCapacity,
+  tier, lastActivityDate, pinnedNoteId, products, package: pkg, hubspotCapacity, openTaskCount, closedTaskCount,
 }) {
   const now = new Date().toISOString();
   run(
@@ -1978,8 +1991,8 @@ function upsertAccountHealthSnapshot({
        hubspot_company_id, company_name, lifecycle_stage, service_health_json, financial_health_json,
        open_ticket_count, closed_ticket_count, open_deal_count, open_deal_value_cents, arr_cents, arr_added_this_year_cents, arr_personally_closed_this_year_cents,
        enhancement_top_count, enhancement_lesser_count, other_open_ticket_count, alis_escalation_open_count, active_community_count,
-       health_score, health_band, tier, last_activity_date, pinned_note_id, products_json, package, hubspot_capacity, refreshed_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       health_score, health_band, tier, last_activity_date, pinned_note_id, products_json, package, hubspot_capacity, open_task_count, closed_task_count, refreshed_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(hubspot_company_id) DO UPDATE SET
        company_name = excluded.company_name,
        lifecycle_stage = excluded.lifecycle_stage,
@@ -2005,6 +2018,8 @@ function upsertAccountHealthSnapshot({
        products_json = excluded.products_json,
        package = excluded.package,
        hubspot_capacity = excluded.hubspot_capacity,
+       open_task_count = COALESCE(excluded.open_task_count, open_task_count),
+       closed_task_count = COALESCE(excluded.closed_task_count, closed_task_count),
        refreshed_at = excluded.refreshed_at`,
     [
       hubspotCompanyId, companyName, lifecycleStage,
@@ -2012,7 +2027,7 @@ function upsertAccountHealthSnapshot({
       openTicketCount || 0, closedTicketCount || 0, openDealCount || 0, openDealValueCents || 0, arrCents ?? null, arrAddedThisYearCents ?? null, arrPersonallyClosedThisYearCents ?? null,
       enhancementTopCount || 0, enhancementLesserCount || 0, otherOpenTicketCount || 0, alisEscalationOpenCount || 0, activeCommunityCount ?? null,
       healthScore ?? null, healthBand || null, tier ?? null, lastActivityDate ?? null, pinnedNoteId ?? null,
-      JSON.stringify(products || []), pkg || null, hubspotCapacity ?? null, now,
+      JSON.stringify(products || []), pkg || null, hubspotCapacity ?? null, openTaskCount ?? null, closedTaskCount ?? null, now,
     ]
   );
 }
@@ -2486,7 +2501,7 @@ function upsertTeamAmSnapshot({
   hubspotCompanyId, companyName, accountManagerId, accountManagerName, lifecycleStage, serviceHealth, financialHealth,
   openTicketCount, closedTicketCount, openDealCount, openDealValueCents, arrCents, arrAddedThisYearCents,
   enhancementTopCount, enhancementLesserCount, otherOpenTicketCount, alisEscalationOpenCount, activeCommunityCount, healthScore, healthBand,
-  tier, lastActivityDate, hubspotCapacity, pinnedNoteId, products, package: pkg,
+  tier, lastActivityDate, hubspotCapacity, pinnedNoteId, products, package: pkg, openTaskCount, closedTaskCount,
 }) {
   const now = new Date().toISOString();
   run(
@@ -2495,8 +2510,8 @@ function upsertTeamAmSnapshot({
        service_health_json, financial_health_json,
        open_ticket_count, closed_ticket_count, open_deal_count, open_deal_value_cents, arr_cents, arr_added_this_year_cents,
        enhancement_top_count, enhancement_lesser_count, other_open_ticket_count, alis_escalation_open_count, active_community_count,
-       health_score, health_band, tier, last_activity_date, hubspot_capacity, pinned_note_id, products_json, package, refreshed_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       health_score, health_band, tier, last_activity_date, hubspot_capacity, pinned_note_id, products_json, package, open_task_count, closed_task_count, refreshed_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(hubspot_company_id) DO UPDATE SET
        company_name = excluded.company_name,
        account_manager_id = excluded.account_manager_id,
@@ -2523,6 +2538,8 @@ function upsertTeamAmSnapshot({
        pinned_note_id = excluded.pinned_note_id,
        products_json = excluded.products_json,
        package = excluded.package,
+       open_task_count = COALESCE(excluded.open_task_count, open_task_count),
+       closed_task_count = COALESCE(excluded.closed_task_count, closed_task_count),
        refreshed_at = excluded.refreshed_at`,
     [
       hubspotCompanyId, companyName, accountManagerId ?? null, accountManagerName ?? null, lifecycleStage,
@@ -2530,7 +2547,7 @@ function upsertTeamAmSnapshot({
       openTicketCount || 0, closedTicketCount || 0, openDealCount || 0, openDealValueCents || 0, arrCents ?? null, arrAddedThisYearCents ?? null,
       enhancementTopCount || 0, enhancementLesserCount || 0, otherOpenTicketCount || 0, alisEscalationOpenCount || 0, activeCommunityCount ?? null,
       healthScore ?? null, healthBand || null, tier ?? null, lastActivityDate ?? null, hubspotCapacity ?? null, pinnedNoteId ?? null,
-      JSON.stringify(products || []), pkg || null, now,
+      JSON.stringify(products || []), pkg || null, openTaskCount ?? null, closedTaskCount ?? null, now,
     ]
   );
 }
