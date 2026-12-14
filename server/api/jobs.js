@@ -62,6 +62,11 @@ function enhanceLabelWithCompanyName(label, payload) {
     enhancedLabel = `${enhancedLabel} - ${companyName}`;
   }
 
+  // Multi-community sync-gl-accounts: take the company from the first community's URL
+  if (!companyName && Array.isArray(payload.communities) && payload.communities[0]?.billingSettingsUrl) {
+    companyName = extractCompanyNameFromUrl(payload.communities[0].billingSettingsUrl);
+  }
+
   // Append community name if available (for sync-gl-accounts)
   if (payload.communityName && !enhancedLabel.includes(payload.communityName)) {
     enhancedLabel = `${enhancedLabel} - ${payload.communityName}`;
@@ -154,6 +159,22 @@ router.post('/create', (req, res) => {
       // and leave those wrong rows stuck at "pending" forever alongside
       // the correct ones once syncJobItems adds them.
       itemCount = 0;
+    } else if (templateId === 'sync-gl-accounts' && Array.isArray(payload.communities) && payload.communities.length) {
+      // Multi-community: one row per community x payer x item, keyed "Community - item[ [Payer]]".
+      const nameCount = {};
+      payload.communities.forEach((c) => { const n = c.communityName || c.name; nameCount[n] = (nameCount[n] || 0) + 1; });
+      itemsToTrack = payload.communities.flatMap((c) => {
+        const cname = c.communityName || c.name;
+        const payers = normalizePayers(c.payers ?? payload.payers);
+        return payers.flatMap((p) =>
+          (c.items || []).map((i) => {
+            const base = glItemKey(i.name, p, payers);
+            const tagged = nameCount[cname] > 1 && payers.length === 1 ? `${base} [${p}]` : base;
+            return { ...i, name: `${cname} - ${tagged}` };
+          })
+        );
+      });
+      itemCount = itemsToTrack.length;
     } else if (payload.communities) {
       itemCount = payload.communities.length;
       // A community given by ID only has no name to track yet — the job

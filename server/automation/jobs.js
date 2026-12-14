@@ -186,111 +186,161 @@ async function runTemplateJob(jobId, template, payload) {
  * Run the sync-gl-accounts job
  * Emits SSE events: item_start | item_done | item_fail | job_done
  */
-async function runSyncGLAccountsJob(jobId, { communityName, billingSettingsUrl, syncDate, items, payers: rawPayers }) {
+async function runSyncGLAccountsJob(jobId, payload) {
   const emit = (event, data) => broadcast(jobId, event, data);
+  const { syncDate } = payload;
 
-  // Payer types (tabs on Billing Settings). Default ['Private']; each payer repeats the same item list.
-  const payers = normalizePayers(rawPayers);
-  const total = items.length * payers.length;
+  // Two payload shapes: legacy single community (communityName/billingSettingsUrl/items/payers at the
+  // top level) or multi-community (communities:[{communityName, billingSettingsUrl, payers?, items}]).
+  // Multi mode prefixes every tracked item key with "Community - " so rows stay unique across communities.
+  const multi = Array.isArray(payload.communities) && payload.communities.length > 0;
+  const communities = (multi ? payload.communities : [payload]).map((c) => ({
+    communityName: c.communityName || c.name,
+    billingSettingsUrl: c.billingSettingsUrl,
+    payers: normalizePayers(c.payers ?? payload.payers),
+    items: Array.isArray(c.items) ? c.items : [],
+  }));
+  // Same community listed more than once (e.g. different items per payer) => always tag the payer.
+  const nameCount = {};
+  communities.forEach((c) => { nameCount[c.communityName] = (nameCount[c.communityName] || 0) + 1; });
+  const keyFor = (c, itemName, payer) => {
+    const base = glItemKey(itemName, payer, c.payers);
+    if (!multi) return base;
+    const tagged = nameCount[c.communityName] > 1 && c.payers.length === 1 ? `${base} [${payer}]` : base;
+    return `${c.communityName} - ${tagged}`;
+  };
+  const total = communities.reduce((n, c) => n + c.items.length * c.payers.length, 0);
 
-  setJobStatus(jobId, 'running');
-  emit('job_start', { jobId, total, community: communityName, payers });
-
-  let page;
-  try {
-    page = await newPage();
-    // Navigate directly to billing settings URL (handles login if needed)
-    await ensureLoggedIn(page, billingSettingsUrl);
-    // Verify we're on the right page
-    await navigateToBillingSettings(page, billingSettingsUrl);
-  } catch (err) {
-    setJobStatus(jobId, 'failed');
-    emit('job_error', { error: `Setup failed: ${err.message}` });
+  const bad = communities.find((c) => !c.communityName || !c.billingSettingsUrl || !c.items.length);
+  if (bad) {
+    const msg = `Every community needs a name, a Billing Settings URL and at least one item (problem: "${bad.communityName || 'unnamed'}").`;
+    setJobStatus(jobId, 'failed', msg);
+    emit('job_error', { error: msg });
     return;
   }
 
+  setJobStatus(jobId, 'running');
+  emit('job_start', {
+    jobId, total,
+    community: multi ? `${communities.length} communities` : communities[0].communityName,
+    payers: communities[0].payers,
+  });
+
   let successCount = 0;
   let failureCount = 0;
+  let skippedCount = 0;
 
-  for (const payer of payers) {
-   // Switch to this payer's tab. A missing tab fails that payer's items, not the whole job.
-   let tabError = null;
-   try {
-     await selectPayerTab(page, payer);
-   } catch (err) {
-     tabError = err.message;
-   }
+  for (const c of communities) {
+    const { communityName, billingSettingsUrl, payers, items } = c;
+    if (multi) emit('progress', { message: `Starting ${communityName}` });
 
-   for (const item of items) {
-    const { gl_old, gl_new, disc1_old, disc1_new, disc2_old, disc2_new, gl_old_exact } = item;
-    const itemName = item.name;
-    const name = glItemKey(itemName, payer, payers); // tracked/displayed key
-
-    // Skip items without new GL value
-    if (!gl_new || gl_new === '?') {
-      setItemStatus(jobId, name, 'skipped');
-      emit('item_done', { name, status: 'skipped' });
-      continue;
-    }
-
-    if (tabError) {
-      setItemStatus(jobId, name, 'failed', tabError);
-      emit('item_fail', { name, error: tabError });
-      failureCount++;
-      continue;
-    }
-
-    setItemStatus(jobId, name, 'running');
-    emit('item_start', { name });
-
+    let page;
     try {
-      // Update the GL account mapping
-      await updateGLAccount(
-        page,
-        itemName,
-        gl_old,
-        gl_new,
-        {
-          disc1_old,
-          disc1_new: disc1_new || null,
-          disc2_old,
-          disc2_new: disc2_new || null,
-          exactOld: !!gl_old_exact,
-        },
-        syncDate, // Pass the sync date from the job
-        jobId     // Pass jobId for logging GL sync details
-      );
-
-      // Close any open detail views to prepare for next item
-      await closeDetailView(page);
-
-      setItemStatus(jobId, name, 'success');
-      emit('item_done', { name, gl_old, gl_new });
-      successCount++;
-
+      page = await newPage();
+      // Navigate directly to billing settings URL (handles login if needed)
+      await ensureLoggedIn(page, billingSettingsUrl);
+      // Verify we're on the right page
+      await navigateToBillingSettings(page, billingSettingsUrl);
     } catch (err) {
-      // Take screenshot on failure for debugging
-      const shot = `error_${jobId}_${name.replace(/[^a-z0-9]/gi, '_')}.png`;
-      await page.screenshot({ path: shot, fullPage: true }).catch(() => {});
-
-      setItemStatus(jobId, name, 'failed', err.message);
-      emit('item_fail', { name, error: err.message });
-      failureCount++;
+      await page?.context().close().catch(() => {});
+      if (!multi) {
+        setJobStatus(jobId, 'failed');
+        emit('job_error', { error: `Setup failed: ${err.message}` });
+        return;
+      }
+      // One bad community must not take down the rest of the batch.
+      for (const payer of payers) {
+        for (const item of items) {
+          const name = keyFor(c, item.name, payer);
+          setItemStatus(jobId, name, 'failed', `Setup failed: ${err.message}`);
+          emit('item_fail', { name, error: `Setup failed: ${err.message}` });
+          failureCount++;
+        }
+      }
+      continue;
     }
-   }
-  }
 
-  await page.context().close().catch(() => {});
+    for (const payer of payers) {
+      // Switch to this payer's tab. A missing tab fails that payer's items, not the whole job.
+      let tabError = null;
+      try {
+        await selectPayerTab(page, payer);
+      } catch (err) {
+        tabError = err.message;
+      }
+
+      for (const item of items) {
+        const { gl_old, gl_new, disc1_old, disc1_new, disc2_old, disc2_new, gl_old_exact } = item;
+        const itemName = item.name;
+        const name = keyFor(c, itemName, payer); // tracked/displayed key
+
+        // Skip items without new GL value
+        if (!gl_new || gl_new === '?') {
+          setItemStatus(jobId, name, 'skipped');
+          emit('item_done', { name, status: 'skipped' });
+          skippedCount++;
+          continue;
+        }
+
+        if (tabError) {
+          setItemStatus(jobId, name, 'failed', tabError);
+          emit('item_fail', { name, error: tabError });
+          failureCount++;
+          continue;
+        }
+
+        setItemStatus(jobId, name, 'running');
+        emit('item_start', { name });
+
+        try {
+          // Update the GL account mapping
+          await updateGLAccount(
+            page,
+            itemName,
+            gl_old,
+            gl_new,
+            {
+              disc1_old,
+              disc1_new: disc1_new || null,
+              disc2_old,
+              disc2_new: disc2_new || null,
+              exactOld: !!gl_old_exact,
+            },
+            syncDate, // Pass the sync date from the job
+            jobId     // Pass jobId for logging GL sync details
+          );
+
+          // Close any open detail views to prepare for next item
+          await closeDetailView(page);
+
+          setItemStatus(jobId, name, 'success');
+          emit('item_done', { name, gl_old, gl_new });
+          successCount++;
+
+        } catch (err) {
+          // Take screenshot on failure for debugging
+          const shot = `error_${jobId}_${name.replace(/[^a-z0-9]/gi, '_')}.png`;
+          await page.screenshot({ path: shot, fullPage: true }).catch(() => {});
+
+          setItemStatus(jobId, name, 'failed', err.message);
+          emit('item_fail', { name, error: err.message });
+          failureCount++;
+        }
+      }
+    }
+
+    await page.context().close().catch(() => {});
+  }
 
   const summary = {
     jobId,
-    community: communityName,
+    community: multi ? `${communities.length} communities` : communities[0].communityName,
     syncDate,
-    payers,
+    payers: communities[0].payers,
     total,
     updated: successCount,
     failed: failureCount,
-    skipped: total - successCount - failureCount,
+    skipped: skippedCount,
   };
 
   setJobStatus(jobId, 'done');

@@ -152,7 +152,7 @@
     {
       "id": "sync-gl-accounts",
       "name": "Sync GL Accounts",
-      "description": "Synchronize GL accounts and discount accounts for ownership transitions and account restructuring",
+      "description": "Synchronize GL accounts and discount accounts for ownership transitions and account restructuring. Supports one community, or many via the communities[] array (template download/upload on the New Job form).",
       "category": "billing",
       "icon": "💰",
       "timeout": 1800000,
@@ -179,6 +179,13 @@
             "description": "Date when changes take effect (MM/DD/YYYY)",
             "pattern": "^\\d{2}/\\d{2}/\\d{4}$",
             "examples": ["05/01/2026"]
+          },
+          "payers": { "type": "string", "title": "Payer Types", "description": "Comma-separated payer tabs (default Private)" },
+          "communities": {
+            "type": "array",
+            "title": "Communities (multi-community mode)",
+            "description": "Optional. When present, replaces communityName/billingSettingsUrl/items: each community has its own URL, optional payers and items. Sync Date applies to all.",
+            "items": { "type": "object", "required": ["communityName", "billingSettingsUrl", "items"] }
           },
           "items": {
             "type": "array",
@@ -232,7 +239,7 @@
             }
           }
         },
-        "required": ["communityName", "billingSettingsUrl", "syncDate", "items"]
+        "required": ["syncDate"]
       }
     },
     {

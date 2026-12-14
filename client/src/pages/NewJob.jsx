@@ -7,6 +7,7 @@ import JobTypePicker from '../components/JobTypePicker';
 import AdvancedJsonEditor from '../components/AdvancedJsonEditor';
 import CompanyLookup from '../components/CompanyLookup';
 import EvaluationDetail from './EvaluationDetail';
+import { downloadGlSyncTemplate, parseGlSyncFile } from '../utils/excel-parser';
 import { getLastCompletedQuarter, formatQuarterLabel, getMostRecentSunday } from '../utils/quarter';
 
 // Not a real job template — rendered in the same A–Z tile grid as the
@@ -43,6 +44,8 @@ export default function NewJob() {
   // per Aaron's ask, not hover, so it also works fine on a trackpad tap.
   const [infoOpenId, setInfoOpenId] = useState(null);
   const infoPopoverRef = useRef(null);
+  const [glUploadName, setGlUploadName] = useState('');
+  const [glJsonText, setGlJsonText] = useState('');
 
   useEffect(() => {
     if (!infoOpenId) return;
@@ -214,6 +217,72 @@ export default function NewJob() {
     }
   }
 
+  async function handleGlTemplateUpload(e) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setError('');
+    try {
+      const communities = await parseGlSyncFile(file);
+      setFormData(prev => ({ ...prev, communities }));
+      setGlUploadName(file.name);
+    } catch (err) {
+      setError(`Template upload failed: ${err.message}`);
+    }
+  }
+
+  // Convert a filled spreadsheet to the job JSON and show it in the paste box for review
+  // (nothing is loaded into the job until "Load JSON" is clicked).
+  async function handleGlConvertToJson(e) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setError('');
+    try {
+      const communities = await parseGlSyncFile(file);
+      setGlJsonText(JSON.stringify({ syncDate: formData.syncDate || '', communities }, null, 2));
+    } catch (err) {
+      setError(`Convert to JSON failed: ${err.message}`);
+    }
+  }
+
+  // Load a GL sync payload pasted as JSON: { syncDate?, communities:[...] }, a single-community
+  // object ({ communityName, billingSettingsUrl, payers?, items }), or a bare items array.
+  function handleGlJsonLoad() {
+    setError('');
+    try {
+      const parsed = JSON.parse(glJsonText);
+      const normPayers = (p) => (Array.isArray(p) ? p : String(p || '').split(/[,\n]/).map(x => x.trim()).filter(Boolean));
+      if (Array.isArray(parsed)) {
+        setFormData(prev => ({ ...prev, items: parsed }));
+      } else if (Array.isArray(parsed?.communities) && parsed.communities.length) {
+        const communities = parsed.communities.map((c) => ({
+          ...c,
+          communityName: c.communityName || c.name,
+          payers: normPayers(c.payers ?? parsed.payers),
+          items: Array.isArray(c.items) ? c.items : [],
+        }));
+        const bad = communities.find(c => !c.communityName || !c.billingSettingsUrl || !c.items.length);
+        if (bad) throw new Error(`Every community needs communityName, billingSettingsUrl and at least one item (problem: "${bad.communityName || 'unnamed'}")`);
+        setFormData(prev => ({ ...prev, communities, ...(parsed.syncDate ? { syncDate: parsed.syncDate } : {}) }));
+        setGlUploadName('Pasted JSON');
+      } else if (parsed && Array.isArray(parsed.items)) {
+        const { communities, ...rest } = formData;
+        setFormData({ ...rest, ...parsed, payers: normPayers(parsed.payers).join(', ') });
+      } else {
+        throw new Error('Expected { communities: [...] }, a single-community object with items, or an array of items');
+      }
+      setGlJsonText('');
+    } catch (err) {
+      setError(`GL JSON load failed: ${err.message}`);
+    }
+  }
+
+  function clearGlUpload() {
+    setFormData(prev => { const { communities, ...rest } = prev; return rest; });
+    setGlUploadName('');
+  }
+
   function handleBillingItemsChange(items) {
     setFormData(prev => ({
       ...prev,
@@ -240,6 +309,10 @@ export default function NewJob() {
     setError('');
 
     let payload = showAdvanced ? validateAdvancedJson() : { ...formData };
+    // Multi-community GL sync: the uploaded communities replace the single-community fields.
+    if (payload && selectedTemplate === 'sync-gl-accounts' && !showAdvanced && payload.communities?.length) {
+      payload = { syncDate: payload.syncDate, communities: payload.communities };
+    }
 
     if (!payload) {
       return;
@@ -319,6 +392,8 @@ export default function NewJob() {
   const fields = generateFormFields(templateData.inputSchema);
   const currentTemplate = templates.find(t => t.id === selectedTemplate);
   const isGLSync = selectedTemplate === 'sync-gl-accounts';
+  const glCommunities = isGLSync ? (formData.communities || []) : [];
+  const multiGL = glCommunities.length > 0;
   const isAlertSubs = selectedTemplate === 'alert-subscriptions';
   const isKpiExport = selectedTemplate === 'kpi-export';
   const isWellnessScorecard = selectedTemplate === 'wellness-scorecard';
@@ -416,6 +491,63 @@ export default function NewJob() {
         {isGLSync ? (
           // Specialized GL Sync form
           <div className="space-y-6">
+            {/* Multi-community upload */}
+            <div className="card bg-neutral-50">
+              <h3 className="font-semibold text-primary-900 mb-1">Multiple communities? Upload a template</h3>
+              <p className="text-sm text-neutral-600 mb-3">
+                Download the template, fill in one row per community × billing item, then upload it. Every community in the file is synced in one job using the Sync Date below.
+              </p>
+              <div className="flex flex-wrap gap-3">
+                <button type="button" onClick={() => downloadGlSyncTemplate()} className="btn btn-sm btn-secondary">
+                  ⬇ Download Template
+                </button>
+                <label className="btn btn-sm btn-primary cursor-pointer">
+                  📄 Upload Filled Template
+                  <input type="file" accept=".xlsx,.csv" onChange={handleGlTemplateUpload} className="hidden" />
+                </label>
+              </div>
+              <div className="mt-4">
+                <label className="input-label">Or paste the job JSON</label>
+                <textarea
+                  value={glJsonText}
+                  onChange={e => setGlJsonText(e.target.value)}
+                  rows={4}
+                  className="font-mono text-sm w-full"
+                  spellCheck={false}
+                  placeholder='{ "syncDate": "01/01/2020", "communities": [ { "communityName": "...", "billingSettingsUrl": "...", "payers": "Medicaid", "items": [ ... ] } ] }'
+                />
+                <div className="flex flex-wrap gap-3 mt-2">
+                  <label className="btn btn-sm btn-secondary cursor-pointer">
+                    🔄 Convert Spreadsheet to JSON
+                    <input type="file" accept=".xlsx,.csv" onChange={handleGlConvertToJson} className="hidden" />
+                  </label>
+                  <button type="button" onClick={handleGlJsonLoad} disabled={!glJsonText.trim()} className="btn btn-sm btn-primary">
+                    Load JSON
+                  </button>
+                  <button type="button" onClick={() => navigator.clipboard?.writeText(glJsonText)} disabled={!glJsonText.trim()} className="btn btn-sm btn-secondary">
+                    Copy
+                  </button>
+                </div>
+              </div>
+              {multiGL && (
+                <div className="mt-4 text-sm">
+                  <p className="font-semibold text-success">
+                    ✓ {glUploadName}: {glCommunities.length} communit{glCommunities.length === 1 ? 'y' : 'ies'},{' '}
+                    {glCommunities.reduce((n, c) => n + c.items.length * (c.payers?.length || 1), 0)} item syncs
+                  </p>
+                  <ul className="list-disc ml-5 text-neutral-600">
+                    {glCommunities.map((c, i) => (
+                      <li key={i}>{c.communityName} — {c.items.length} item{c.items.length === 1 ? '' : 's'}{c.payers ? ` (${c.payers.join(', ')})` : ''}</li>
+                    ))}
+                  </ul>
+                  <button type="button" onClick={clearGlUpload} className="text-sm font-medium text-cool-glacier hover:underline mt-2">
+                    Clear upload and use the single-community form
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {!multiGL && (<>
             {/* Community name */}
             <div className="input-group">
               <label className="input-label">Community Name</label>
@@ -455,6 +587,8 @@ export default function NewJob() {
               </p>
             </div>
 
+            </>)}
+
             {/* Sync date */}
             <div className="input-group">
               <label className="input-label">Sync Date</label>
@@ -480,6 +614,7 @@ export default function NewJob() {
             </div>
 
             {/* Billing items */}
+            {!multiGL && (
             <div className="pt-6">
               <h3 className="input-label mb-4">Billing Items & GL Accounts</h3>
               <BillingItemsInput
@@ -489,6 +624,7 @@ export default function NewJob() {
                 setError={setError}
               />
             </div>
+            )}
           </div>
         ) : showAdvanced ? (
           // Advanced JSON mode — use rich editor for create-communities, plain textarea otherwise

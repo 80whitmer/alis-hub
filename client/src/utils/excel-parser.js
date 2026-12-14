@@ -162,6 +162,99 @@ export async function downloadArrayFieldTemplate(fieldLabel, itemProperties) {
   await triggerDownload(workbook, `${sheetName.replace(/[^a-z0-9]/gi, '-')}-Template.xlsx`);
 }
 
+const GL_TEMPLATE_COLUMNS = [
+  ['Community Name', 'communityName', 24],
+  ['Billing Settings URL', 'billingSettingsUrl', 52],
+  ['Payer Types', 'payers', 22],
+  ['Billing Item Name', 'name', 34],
+  ['GL Old', 'gl_old', 12],
+  ['GL New', 'gl_new', 12],
+  ['Disc1 Old', 'disc1_old', 12],
+  ['Disc1 New', 'disc1_new', 12],
+  ['Disc2 Old', 'disc2_old', 12],
+  ['Disc2 New', 'disc2_new', 12],
+];
+
+/**
+ * Downloads the multi-community template for the Sync GL Accounts job: one row per
+ * community x billing item (repeat the community name + URL on every row).
+ */
+export async function downloadGlSyncTemplate() {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('GL Sync');
+  sheet.columns = GL_TEMPLATE_COLUMNS.map(([header, key, width]) => ({ header, key, width }));
+  sheet.getRow(1).font = { bold: true };
+  sheet.addRows([
+    { communityName: 'Steadman Hill', billingSettingsUrl: 'https://surpass.alisonline.com/Settings/Billing/1069?tab=private', payers: 'Private, Medicaid', name: 'Assisted Living Apartment Rent', gl_old: '40031', gl_new: '400-10', disc1_old: '41100', disc1_new: '440-01', disc2_old: '41200', disc2_new: '440-02' },
+    { communityName: 'Steadman Hill', billingSettingsUrl: 'https://surpass.alisonline.com/Settings/Billing/1069?tab=private', payers: '', name: 'Community Fee', gl_old: '40050', gl_new: '400-20' },
+    { communityName: 'Second Community', billingSettingsUrl: 'https://surpass.alisonline.com/Settings/Billing/1070?tab=private', payers: '', name: 'Assisted Living Apartment Rent', gl_old: '40031', gl_new: '400-10' },
+  ]);
+
+  const help = workbook.addWorksheet('Instructions');
+  help.getColumn(1).width = 110;
+  [
+    'One row per community x billing item. Repeat the Community Name and Billing Settings URL on every row of that community.',
+    'Delete the three example rows before uploading.',
+    'Payer Types (optional): the payer tab(s) these rows apply to, e.g. "Medicaid" or "Private, Medicaid". Blank = Private. If a community has different items per payer, give each payer its own rows (same community + URL, different Payer Types).',
+    'GL Old and GL New are required per item. Disc1/Disc2 Old/New are optional but must be filled in pairs.',
+    'The Sync Date is entered on the job form and applies to every community in the file.',
+  ].forEach((line) => help.addRow([line]));
+
+  await triggerDownload(workbook, 'Sync-GL-Accounts-Template.xlsx');
+}
+
+/**
+ * Parses a filled-in Sync GL Accounts template (.xlsx/.csv) into the job's
+ * `communities` payload shape, grouping rows by community name + URL.
+ */
+export async function parseGlSyncFile(file) {
+  const rows = await parseTabularFile(file, { preferredSheetNames: ['GL Sync'] });
+  if (!rows.length) throw new Error('No data rows found in the file');
+
+  const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const colFor = (row, key, header) => {
+    const wanted = [key, header].map(norm);
+    const h = Object.keys(row).find((k) => wanted.includes(norm(k)));
+    const v = h === undefined ? '' : row[h];
+    // exceljs gives hyperlinks as { text, hyperlink } objects
+    const val = v && typeof v === 'object' ? (v.hyperlink || v.text || v.result || '') : v;
+    return String(val ?? '').trim();
+  };
+
+  const byKey = new Map();
+  const errors = [];
+  rows.forEach((row, i) => {
+    const get = (idx) => colFor(row, GL_TEMPLATE_COLUMNS[idx][1], GL_TEMPLATE_COLUMNS[idx][0]);
+    const [communityName, billingSettingsUrl, payers, name, gl_old, gl_new, disc1_old, disc1_new, disc2_old, disc2_new] =
+      GL_TEMPLATE_COLUMNS.map((_, idx) => get(idx));
+    if (![communityName, billingSettingsUrl, name, gl_old, gl_new].some(Boolean)) return; // blank row
+    const rowLabel = `Row ${i + 2}`;
+    if (!communityName) return errors.push(`${rowLabel}: missing Community Name`);
+    if (!/^https?:\/\//i.test(billingSettingsUrl)) return errors.push(`${rowLabel} (${communityName}): Billing Settings URL must be a full https:// URL`);
+    if (!name) return errors.push(`${rowLabel} (${communityName}): missing Billing Item Name`);
+    if (!gl_old || !gl_new) return errors.push(`${rowLabel} (${communityName} / ${name}): GL Old and GL New are required`);
+    if (!!disc1_old !== !!disc1_new) errors.push(`${rowLabel} (${name}): Disc1 Old/New must be filled in pairs`);
+    if (!!disc2_old !== !!disc2_new) errors.push(`${rowLabel} (${name}): Disc2 Old/New must be filled in pairs`);
+
+    // Rows sharing community + URL + payer list form one entry (its items are applied on each of
+    // those payer tabs). A community with different items per payer uses one payer per row group.
+    const payerList = payers.split(/[,\n]/).map((p) => p.trim()).filter(Boolean);
+    const payerKey = payerList.map((p) => p.toLowerCase()).sort().join(',');
+    const key = `${communityName.toLowerCase()}|${billingSettingsUrl}|${payerKey}`;
+    if (!byKey.has(key)) byKey.set(key, { communityName, billingSettingsUrl, payerSet: payerList, items: [] });
+    const c = byKey.get(key);
+    const item = { name, gl_old, gl_new };
+    if (disc1_old && disc1_new) Object.assign(item, { disc1_old, disc1_new });
+    if (disc2_old && disc2_new) Object.assign(item, { disc2_old, disc2_new });
+    c.items.push(item);
+  });
+
+  if (errors.length) throw new Error(`Template problems:\n${errors.slice(0, 15).join('\n')}${errors.length > 15 ? `\n...and ${errors.length - 15} more` : ''}`);
+  if (!byKey.size) throw new Error('No data rows found in the file');
+
+  return [...byKey.values()].map(({ payerSet, ...c }) => (payerSet.length ? { ...c, payers: payerSet } : c));
+}
+
 /**
  * Maps parsed row objects onto an array field's own sub-schema shape by
  * matching each column header against a sub-property's key or title,
