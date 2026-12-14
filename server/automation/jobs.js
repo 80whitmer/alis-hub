@@ -229,8 +229,9 @@ async function runSyncGLAccountsJob(jobId, payload) {
   let successCount = 0;
   let failureCount = 0;
   let skippedCount = 0;
+  let setupAborted = false;
 
-  for (const c of communities) {
+  const processEntry = async (c) => {
     const { communityName, billingSettingsUrl, payers, items } = c;
     if (multi) emit('progress', { message: `Starting ${communityName}` });
 
@@ -246,6 +247,7 @@ async function runSyncGLAccountsJob(jobId, payload) {
       if (!multi) {
         setJobStatus(jobId, 'failed');
         emit('job_error', { error: `Setup failed: ${err.message}` });
+        setupAborted = true;
         return;
       }
       // One bad community must not take down the rest of the batch.
@@ -257,7 +259,7 @@ async function runSyncGLAccountsJob(jobId, payload) {
           failureCount++;
         }
       }
-      continue;
+      return;
     }
 
     for (const payer of payers) {
@@ -330,7 +332,17 @@ async function runSyncGLAccountsJob(jobId, payload) {
     }
 
     await page.context().close().catch(() => {});
-  }
+  };
+
+  // Communities run in parallel (own browser context each); one community's entries (e.g. its
+  // Private and Medicaid payer groups) stay in order so a community is never edited from two pages.
+  const concurrency = Math.max(1, Math.min(4, Math.floor(Number(payload.concurrency)) || 3));
+  const byCommunity = new Map();
+  communities.forEach((c) => { (byCommunity.get(c.communityName) || byCommunity.set(c.communityName, []).get(c.communityName)).push(c); });
+  await mapWithConcurrency([...byCommunity.values()], concurrency, async (group) => {
+    for (const c of group) await processEntry(c);
+  });
+  if (setupAborted) return; // single-community setup failure already marked the job failed
 
   const summary = {
     jobId,

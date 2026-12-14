@@ -181,6 +181,7 @@
             "examples": ["05/01/2026"]
           },
           "payers": { "type": "string", "title": "Payer Types", "description": "Comma-separated payer tabs (default Private)" },
+          "concurrency": { "type": "integer", "title": "Communities at once", "description": "Multi-community runs: how many communities sync in parallel (1-4, default 3).", "minimum": 1, "maximum": 4 },
           "communities": {
             "type": "array",
             "title": "Communities (multi-community mode)",
