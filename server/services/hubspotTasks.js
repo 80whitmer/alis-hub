@@ -235,6 +235,91 @@ async function getTaskActivity({ force = false } = {}) {
   return items;
 }
 
+// ── Per-account task stats (Account Health / Team AM tables + scoring) ───
+// Per Home Office: open, closed (all-time COMPLETED, same basis as the
+// tables' Closed Tickets), overdue (open and due before today, same rule as
+// the Tasks tab) and the most recent task activity (last-modified date of
+// any task, which moves on create, edit and complete). Tasks on the Home
+// Office itself AND on its communities (child companies) all count, same
+// "tasks live on both" reasoning as the Tasks tab above.
+//
+// Uses the search endpoint's `total` with limit 1 rather than paging tasks:
+// a few cheap calls per account, no 10,000-result search cap to trip over,
+// and a task associated with both the Home Office and a community counts
+// once (one IN query per account). A family of more than 100 companies is
+// split into 100-id chunks and summed, which could count a task twice only
+// if it's associated across two chunks — rare enough to accept.
+const OPEN_FILTER = { propertyName: 'hs_task_status', operator: 'NEQ', value: 'COMPLETED' };
+const CLOSED_FILTER = { propertyName: 'hs_task_status', operator: 'EQ', value: 'COMPLETED' };
+
+async function searchFamily(companyIds, filters, extra = {}) {
+  let total = 0;
+  const results = [];
+  for (const batch of chunk(companyIds, 100)) {
+    const res = await hs('POST', '/crm/v3/objects/tasks/search', {
+      filterGroups: [{ filters: [{ propertyName: 'associations.company', operator: 'IN', values: batch }, ...filters] }],
+      limit: 1,
+      ...extra,
+    });
+    if (res.status !== 200) throw fail('task count', res);
+    total += res.body.total || 0;
+    results.push(...(res.body.results || []));
+  }
+  return { total, results };
+}
+
+/**
+ * Map of home-office company id -> { open, closed, overdue, lastActivityAt }.
+ * An account whose lookup fails is left out of the map (callers treat that as
+ * "keep what we had") rather than failing the whole refresh.
+ */
+async function getTaskStatsForAccounts(homeOfficeIds, { concurrency = 3 } = {}) {
+  const ids = [...new Set(homeOfficeIds.map(String))];
+  const childrenByParent = new Map(ids.map((id) => [id, []]));
+  for (const batch of chunk(ids, 100)) {
+    let after;
+    do {
+      const res = await hs('POST', '/crm/v3/objects/companies/search', {
+        filterGroups: [{ filters: [{ propertyName: 'hs_parent_company_id', operator: 'IN', values: batch }] }],
+        properties: ['hs_parent_company_id'],
+        limit: 100,
+        ...(after ? { after } : {}),
+      });
+      if (res.status !== 200) throw fail('child company search', res);
+      for (const c of res.body.results || []) {
+        const parentId = c.properties?.hs_parent_company_id;
+        if (parentId && childrenByParent.has(parentId)) childrenByParent.get(parentId).push(c.id);
+      }
+      after = res.body.paging?.next?.after;
+    } while (after);
+  }
+
+  const startOfToday = new Date(); startOfToday.setHours(0, 0, 0, 0);
+  const overdueFilters = [OPEN_FILTER, { propertyName: 'hs_timestamp', operator: 'LT', value: String(startOfToday.getTime()) }];
+  const stats = new Map();
+  let next = 0;
+  async function worker() {
+    while (next < ids.length) {
+      const id = ids[next++];
+      const family = [id, ...childrenByParent.get(id)];
+      try {
+        const [open, closed, overdue, latest] = await Promise.all([
+          searchFamily(family, [OPEN_FILTER]),
+          searchFamily(family, [CLOSED_FILTER]),
+          searchFamily(family, overdueFilters),
+          searchFamily(family, [], { properties: ['hs_lastmodifieddate'], sorts: [{ propertyName: 'hs_lastmodifieddate', direction: 'DESCENDING' }] }),
+        ]);
+        const dates = latest.results.map((t) => t.properties?.hs_lastmodifieddate).filter(Boolean).sort();
+        stats.set(id, { open: open.total, closed: closed.total, overdue: overdue.total, lastActivityAt: dates.length ? dates[dates.length - 1] : null });
+      } catch (e) {
+        console.warn(`[tasks] task stats skipped for company ${id}: ${e.message}`);
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, ids.length) }, worker));
+  return stats;
+}
+
 // ── Reporting snapshots ──────────────────────────────────────────────────
 // One point per metric per day in kpi_metric_history (scope 'tasks') — same
 // "captured whenever the data is loaded" pattern as the Account Health
@@ -373,4 +458,4 @@ async function completeTasks(ids) {
   return { completed, failed };
 }
 
-module.exports = { getTaskActivity, getMyCompanies, listOpenTasks, createTask, updateTask, completeTasks, createNote, snapshotTasksNow };
+module.exports = { getTaskStatsForAccounts, getTaskActivity, getMyCompanies, listOpenTasks, createTask, updateTask, completeTasks, createNote, snapshotTasksNow };

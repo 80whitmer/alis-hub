@@ -6,6 +6,7 @@ const {
   getAllHomeOfficeCompanies, getAccountManagerName, getLifecycleDataQualityFlag, LIFECYCLE_FLAG_LABELS,
   shouldDropLifecycleFlaggedAccount,
 } = require('../services/hubspotAccounts');
+const { getTaskStatsForAccounts } = require('../services/hubspotTasks');
 const { getTicketSummaryForCompany, getDealSummaryForCompany, getOpenTasksForDeal, hubspotRecordUrl, computeContractTruth, buildImplementationProjects } = require('../services/hubspotTickets');
 const { computeHealthScore, computeDsoDays, explainRisk } = require('../services/accountHealthScoring');
 const { getOccupancySnapshotForAccount } = require('../services/accountHealthOccupancy');
@@ -237,6 +238,16 @@ async function runTeamAmRefreshJob(jobId, companies) {
   const emit = (event, data) => broadcast(jobId, event, data);
   setJobStatus(jobId, 'running');
 
+  // Task stats (open/closed/overdue/last activity) for every account in
+  // one pass — see hubspotTasks.js's getTaskStatsForAccounts. Best-effort:
+  // a failure here leaves the task columns/score input as they were
+  // rather than failing the ticket/deal refresh.
+  let taskStats = new Map();
+  try {
+    taskStats = await getTaskStatsForAccounts(companies.map((c) => c.id));
+  } catch (err) {
+    console.warn(`[teamAm] Task stats fetch failed: ${err.message}`);
+  }
   const errors = [];
   await mapWithConcurrency(companies, 3, async (company) => {
     setItemStatus(jobId, company.name, 'running');
@@ -247,6 +258,11 @@ async function runTeamAmRefreshJob(jobId, companies) {
         getDealSummaryForCompany(company.id),
       ]);
       const serviceHealth = mapLiveServiceHealth(ticketSummary);
+      const taskStat = taskStats.get(String(company.id));
+      if (taskStat) {
+        serviceHealth.overdueTaskCount = taskStat.overdue;
+        serviceHealth.lastTaskActivityAt = taskStat.lastActivityAt;
+      }
       const financialHealth = await mapLiveFinancialHealth(dealSummary);
       const { score, band } = computeHealthScore({ serviceHealth, financialHealth, arrCents: company.arrCents });
 
@@ -277,6 +293,8 @@ async function runTeamAmRefreshJob(jobId, companies) {
         pinnedNoteId: company.pinnedNoteId,
         products: company.products,
         package: company.package,
+        openTaskCount: taskStat ? taskStat.open : null,
+        closedTaskCount: taskStat ? taskStat.closed : null,
       });
       setItemStatus(jobId, company.name, 'success');
       emit('item_done', { name: company.name });

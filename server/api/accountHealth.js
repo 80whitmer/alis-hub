@@ -8,6 +8,7 @@ const {
 } = require('../services/hubspotAccounts');
 const { getTicketSummaryForCompany, getDealSummaryForCompany, getOpenTasksForDeal, hubspotRecordUrl, computeContractTruth, buildImplementationProjects, hubspotRequest, chunk } = require('../services/hubspotTickets');
 const { getKeyContactsForCompany } = require('../services/hubspotContacts');
+const { getTaskStatsForAccounts } = require('../services/hubspotTasks');
 const { getNextOccurrenceFromLink } = require('../services/googleCalendar');
 const { discoverRecurringCalls } = require('../services/recurringCallDiscovery');
 const { computeHealthScore, computeDsoDays } = require('../services/accountHealthScoring');
@@ -351,6 +352,16 @@ router.post('/refresh', async (req, res) => {
     // retry-with-backoff existed. That retry logic is a safety net now,
     // but a lower concurrency here is what actually keeps this refresh
     // from spending most of its time retrying in the first place.
+    // Task stats (open/closed/overdue/last activity) for every account in
+    // one pass — see hubspotTasks.js's getTaskStatsForAccounts. Best-effort:
+    // a failure here leaves the task columns/score input as they were
+    // rather than failing the ticket/deal refresh.
+    let taskStats = new Map();
+    try {
+      taskStats = await getTaskStatsForAccounts(companies.map((c) => c.id));
+    } catch (err) {
+      console.warn(`[accountHealth] Task stats fetch failed: ${err.message}`);
+    }
     const errors = [];
     await mapWithConcurrency(companies, 3, async (company) => {
       try {
@@ -373,6 +384,11 @@ router.post('/refresh', async (req, res) => {
         ]);
         if (keyContacts) replaceKeyContactsForCompany(company.id, keyContacts);
         const serviceHealth = mapLiveServiceHealth(ticketSummary);
+        const taskStat = taskStats.get(String(company.id));
+        if (taskStat) {
+          serviceHealth.overdueTaskCount = taskStat.overdue;
+          serviceHealth.lastTaskActivityAt = taskStat.lastActivityAt;
+        }
         const financialHealth = await mapLiveFinancialHealth(dealSummary);
         const { score, band } = computeHealthScore({ serviceHealth, financialHealth, arrCents: company.arrCents });
         // Splits arrAddedThisYearCents by who actually closed the deal
@@ -413,6 +429,8 @@ router.post('/refresh', async (req, res) => {
           products: company.products,
           package: company.package,
           hubspotCapacity: company.hubspotCapacity,
+          openTaskCount: taskStat ? taskStat.open : null,
+          closedTaskCount: taskStat ? taskStat.closed : null,
         });
       } catch (err) {
         errors.push({ company: company.name, error: err.message });

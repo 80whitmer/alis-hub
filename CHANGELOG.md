@@ -7,6 +7,11 @@ Versioning is loose semver, pre-1.0:
 - **Minor** (0.x.0) — new features or workflows (a new dashboard section, a new job template, a new data source).
 - Bump with every PR/session that ships a user-visible change, however small. Don't batch bumps.
 
+## 0.6.0 — 2026-12-14
+
+- Account Health and Team AM dashboards: new sortable **Open Tasks** and **Closed Tasks** columns on both Accounts tables (and their Excel exports). Counts are HubSpot tasks on the Home Office plus its communities; "open" is anything not completed, "closed" is all-time completed. Filled in on each dashboard's next Refresh (blank until then); if HubSpot can't be reached for an account, its previous counts are kept.
+- Health score: tasks now feed the service-health score. Overdue open tasks cost 5 points (1-2), 10 (3-5) or 15 (6+); no task activity on the account or its communities in 60+ days costs 5, 120+ days costs 10; combined cap 20. Accounts that have never had a task aren't penalized for staleness. Both show up in the risk reasons. Expect scores (and the Avg Health Score trend) to step down on the first refresh after this ships.
+
 ## 0.5.0 — 2026-09-06
 
 - New "ALIS Audit History" tool: pulls the Audit History widget (Note/Updated At/Updated By) directly from ALIS's own Community Profile, Resident Profile, and Company pages — any mix of company-wide, one or more communities, one or more residents — with the same filters ALIS's own widget offers (date range, Updated By, Type, Notes search), combined into one timestamp-sorted feed for cross-referencing activity. On-screen dashboard (Combined + per-target tabs), Excel export, and PDF export. A new destination is a one-line registry addition, not new scraping code.
