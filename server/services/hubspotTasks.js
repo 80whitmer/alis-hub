@@ -41,8 +41,34 @@ function requestOnce(method, path, body) {
   });
 }
 
+// HubSpot's Search API has its own much tighter cap than the 190/10s burst limit: 5 requests
+// per second. A refresh fans out ~4 searches per account, so pace every /search call
+// through one shared gate (4/s) instead of leaning on 429 retries.
+const SEARCH_GAP_MS = 250;
+let nextSearchSlot = 0;
+async function paceSearch() {
+  const now = Date.now();
+  const slot = Math.max(now, nextSearchSlot);
+  nextSearchSlot = slot + SEARCH_GAP_MS;
+  if (slot > now) await sleep(slot - now);
+}
+
+const TRANSIENT_NET = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNRESET', 'ETIMEDOUT', 'ECONNREFUSED', 'EPIPE']);
+function isNetworkError(e) { return !!e && (TRANSIENT_NET.has(e.code) || /timed out/i.test(e.message || '')); }
+
 async function hs(method, path, body, attempt = 1) {
-  const res = await requestOnce(method, path, body);
+  if (path.includes('/search')) await paceSearch();
+  let res;
+  try {
+    res = await requestOnce(method, path, body);
+  } catch (e) {
+    // DNS blips / dropped connections (laptop sleep, VPN flap): back off and retry before giving up.
+    if (isNetworkError(e) && attempt < 5) {
+      await sleep(Math.min(8000, 1000 * 2 ** (attempt - 1)) + Math.random() * 500);
+      return hs(method, path, body, attempt + 1);
+    }
+    throw e;
+  }
   // HubSpot's burst limit is 190 calls per rolling 10s per app, shared with every other
   // job and page using the token, so a 429 usually clears within ~10s: wait it out
   // (up to ~1 minute) rather than failing the Tasks page.
@@ -298,8 +324,10 @@ async function getTaskStatsForAccounts(homeOfficeIds, { concurrency = 3 } = {}) 
   const overdueFilters = [OPEN_FILTER, { propertyName: 'hs_timestamp', operator: 'LT', value: String(startOfToday.getTime()) }];
   const stats = new Map();
   let next = 0;
+  let netFailures = 0;
+  let offline = false;
   async function worker() {
-    while (next < ids.length) {
+    while (next < ids.length && !offline) {
       const id = ids[next++];
       const family = [id, ...childrenByParent.get(id)];
       try {
@@ -311,8 +339,15 @@ async function getTaskStatsForAccounts(homeOfficeIds, { concurrency = 3 } = {}) 
         ]);
         const dates = latest.results.map((t) => t.properties?.hs_lastmodifieddate).filter(Boolean).sort();
         stats.set(id, { open: open.total, closed: closed.total, overdue: overdue.total, lastActivityAt: dates.length ? dates[dates.length - 1] : null });
+        netFailures = 0;
       } catch (e) {
         console.warn(`[tasks] task stats skipped for company ${id}: ${e.message}`);
+        // Several accounts in a row failing at the network level (after retries) means we're
+        // offline, not that these accounts are bad: stop instead of logging 70 more failures.
+        if (isNetworkError(e) && ++netFailures >= 3 && !offline) {
+          offline = true;
+          console.warn('[tasks] HubSpot unreachable (DNS/network); abandoning the rest of this task-stats pass. Existing stats are kept.');
+        }
       }
     }
   }
