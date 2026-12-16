@@ -299,8 +299,10 @@ async function searchFamily(companyIds, filters, extra = {}) {
  * An account whose lookup fails is left out of the map (callers treat that as
  * "keep what we had") rather than failing the whole refresh.
  */
-async function getTaskStatsForAccounts(homeOfficeIds, { concurrency = 3 } = {}) {
+async function getTaskStatsForAccounts(homeOfficeIds, { concurrency = 3, onProgress } = {}) {
   const ids = [...new Set(homeOfficeIds.map(String))];
+  const report = (info) => { try { onProgress?.({ total: ids.length, ...info }); } catch { /* progress is best-effort */ } };
+  report({ stage: 'children', done: 0, skipped: 0 });
   const childrenByParent = new Map(ids.map((id) => [id, []]));
   for (const batch of chunk(ids, 100)) {
     let after;
@@ -326,6 +328,9 @@ async function getTaskStatsForAccounts(homeOfficeIds, { concurrency = 3 } = {}) 
   let next = 0;
   let netFailures = 0;
   let offline = false;
+  let finished = 0;
+  let skipped = 0;
+  let lastError = null;
   async function worker() {
     while (next < ids.length && !offline) {
       const id = ids[next++];
@@ -341,6 +346,8 @@ async function getTaskStatsForAccounts(homeOfficeIds, { concurrency = 3 } = {}) 
         stats.set(id, { open: open.total, closed: closed.total, overdue: overdue.total, lastActivityAt: dates.length ? dates[dates.length - 1] : null });
         netFailures = 0;
       } catch (e) {
+        skipped += 1;
+        lastError = e.message;
         console.warn(`[tasks] task stats skipped for company ${id}: ${e.message}`);
         // Several accounts in a row failing at the network level (after retries) means we're
         // offline, not that these accounts are bad: stop instead of logging 70 more failures.
@@ -349,6 +356,8 @@ async function getTaskStatsForAccounts(homeOfficeIds, { concurrency = 3 } = {}) 
           console.warn('[tasks] HubSpot unreachable (DNS/network); abandoning the rest of this task-stats pass. Existing stats are kept.');
         }
       }
+      finished += 1;
+      report({ stage: 'accounts', done: finished, skipped, lastError, offline });
     }
   }
   await Promise.all(Array.from({ length: Math.min(concurrency, ids.length) }, worker));

@@ -402,14 +402,15 @@ function RefreshButton({ onRefreshed, accounts }) {
     // register?" and invited a second/third click. `total: 0` here (real
     // total arrives a few lines down) already flips `refreshing` to true
     // and repaints the button immediately.
-    setProgress({ completed: 0, total: 0, failed: 0, lastItem: null });
+    const startedAt = Date.now();
+    setProgress({ completed: 0, total: 0, failed: 0, lastItem: null, startedAt, lastEventAt: startedAt, phase: null });
     setError('');
     setResult(null);
     try {
       const res = await fetch('/api/team-am/refresh', { method: 'POST' });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || `Refresh failed (${res.status})`);
-      setProgress({ completed: 0, total: data.total, failed: 0, lastItem: null });
+      setProgress({ completed: 0, total: data.total, failed: 0, lastItem: null, startedAt, lastEventAt: Date.now(), phase: null });
 
       let finished = false;
       const finish = async (finalResult) => {
@@ -440,12 +441,18 @@ function RefreshButton({ onRefreshed, accounts }) {
         const job = JSON.parse(e.data);
         setProgress((p) => ({ ...(p || {}), completed: job.completed || 0, total: job.total || 0, failed: job.failed || 0 }));
       });
+      // 'phase' = the server's pre-pass steps (task counting runs before any
+      // account item starts, which is why the bar used to sit at 0%).
+      es.addEventListener('phase', (e) => {
+        const phase = JSON.parse(e.data);
+        setProgress((p) => ({ ...(p || {}), phase, lastEventAt: Date.now() }));
+      });
       es.addEventListener('item_start', (e) => {
         const { name } = JSON.parse(e.data);
-        setProgress((p) => ({ ...(p || {}), lastItem: name }));
+        setProgress((p) => ({ ...(p || {}), lastItem: name, lastEventAt: Date.now() }));
       });
-      es.addEventListener('item_done', () => setProgress((p) => ({ ...(p || {}), completed: (p?.completed || 0) + 1 })));
-      es.addEventListener('item_fail', () => setProgress((p) => ({ ...(p || {}), completed: (p?.completed || 0) + 1, failed: (p?.failed || 0) + 1 })));
+      es.addEventListener('item_done', () => setProgress((p) => ({ ...(p || {}), completed: (p?.completed || 0) + 1, lastEventAt: Date.now() })));
+      es.addEventListener('item_fail', () => setProgress((p) => ({ ...(p || {}), completed: (p?.completed || 0) + 1, failed: (p?.failed || 0) + 1, lastEventAt: Date.now() })));
       es.addEventListener('job_done', (e) => finish(JSON.parse(e.data)));
       es.addEventListener('job_error', (e) => {
         if (finished) return;
@@ -459,7 +466,7 @@ function RefreshButton({ onRefreshed, accounts }) {
         if (finished) return;
         finished = true;
         clearInterval(pollHandle);
-        setError((prev) => prev || 'Lost connection to the refresh job — it may still be running server-side.');
+        setError((prev) => prev || 'Lost connection to the refresh job — it may still be running server-side. Check the server terminal for [teamAm] / [tasks] lines.');
         setProgress(null);
         es.close();
       };
@@ -495,6 +502,19 @@ function RefreshButton({ onRefreshed, accounts }) {
   const pct = refreshing && progress.total > 0 ? Math.round((progress.completed / progress.total) * 100) : 0;
   const completeness = hubspotCompletenessStr(accounts);
 
+  // Ticks once a second while refreshing so the elapsed / "last update" readout moves
+  // even when the server is quiet: a frozen counter with a live clock means "slow",
+  // a stale "last update" that keeps growing means "stuck, check the server terminal".
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (!refreshing) return undefined;
+    const h = setInterval(() => setTick((t) => t + 1), 1000);
+    return () => clearInterval(h);
+  }, [refreshing]);
+  const fmtSecs = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`; };
+  const phase = refreshing ? progress.phase : null;
+  const sinceEvent = refreshing && progress.lastEventAt ? Date.now() - progress.lastEventAt : 0;
+
   return (
     <div>
       <button onClick={handleClick} disabled={refreshing} className={`btn btn-sm ${refreshing ? 'btn-accent' : 'btn-secondary'}`} title="Re-pulls every Home Office account team-wide from HubSpot — health score, tickets, deals, ARR, tier, AM, and lifecycle status. Run this so the numbers on this page reflect what's in HubSpot right now; every other section reads from this cached pull, not live.">
@@ -510,6 +530,19 @@ function RefreshButton({ onRefreshed, accounts }) {
             {progress.completed} of {progress.total}
             {progress.failed > 0 ? ` · ${progress.failed} failed` : ''}
             {progress.lastItem ? ` · ${progress.lastItem}` : ''}
+          </p>
+          {phase && (
+            <p className="text-xs text-neutral-500 mt-0.5">
+              Step {phase.step}/{phase.steps}: {phase.label}
+              {phase.total > 0 && phase.step === 1 ? ` — ${phase.done}/${phase.total}` : ''}
+              {phase.skipped > 0 ? ` · ${phase.skipped} skipped` : ''}
+            </p>
+          )}
+          {phase?.offline && <p className="text-xs text-error mt-0.5">HubSpot unreachable (network/DNS). Task counts abandoned; check your connection.</p>}
+          {phase?.lastError && !phase.offline && <p className="text-[11px] text-neutral-400 mt-0.5 break-words">Last skip: {phase.lastError}</p>}
+          <p className={`text-[11px] mt-0.5 ${sinceEvent > 30000 ? 'text-error' : 'text-neutral-400'}`}>
+            Running {fmtSecs(Date.now() - (progress.startedAt || Date.now()))} · last update {fmtSecs(sinceEvent)} ago
+            {sinceEvent > 30000 ? ' — quiet for a while; check the server terminal for [teamAm] / [tasks] lines' : ''}
           </p>
         </div>
       )}
@@ -4739,6 +4772,16 @@ export default function TeamAmDashboard() {
                 into reading a data gap as a mapping gap. */}
             <p className="text-xs text-neutral-400 mt-1">
               {mappedCount} of {rollup.totalAccounts} have a known ALIS subdomain
+              <InfoTip title="Mapped vs. occupancy data" width="w-80">
+                These two counts mean different things.
+                <TipP>
+                  <strong>Known ALIS subdomain</strong> = we have the account's ALIS address saved, so we can pull its data.
+                </TipP>
+                <TipP>
+                  <strong>Has occupancy data</strong> = that pull actually returned something. An account can be mapped
+                  and still have no occupancy data, so a gap here is not always a mapping gap.
+                </TipP>
+              </InfoTip>
             </p>
             <p className="text-xs text-neutral-400">
               {rollup.occupancyAccountCount} of {rollup.totalAccounts} have occupancy data
@@ -4772,16 +4815,6 @@ export default function TeamAmDashboard() {
               <div
                 style={{ position: 'fixed', top: searchDropdownPos.top, left: searchDropdownPos.left }}
                 className="z-50 w-80 bg-white border border-neutral-200 rounded-lg shadow-2xl py-1"
-              <InfoTip title="Mapped vs. occupancy data" width="w-80">
-                These two counts mean different things.
-                <TipP>
-                  <strong>Known ALIS subdomain</strong> = we have the account's ALIS address saved, so we can pull its data.
-                </TipP>
-                <TipP>
-                  <strong>Has occupancy data</strong> = that pull actually returned something. An account can be mapped
-                  and still have no occupancy data, so a gap here is not always a mapping gap.
-                </TipP>
-              </InfoTip>
               >
                 <div className="flex items-center justify-between px-3 py-1">
                   <p className="text-[10px] font-semibold uppercase tracking-wide text-neutral-400">Sections with a match</p>

@@ -242,12 +242,32 @@ async function runTeamAmRefreshJob(jobId, companies) {
   // one pass — see hubspotTasks.js's getTaskStatsForAccounts. Best-effort:
   // a failure here leaves the task columns/score input as they were
   // rather than failing the ticket/deal refresh.
+  // This pass runs BEFORE any per-account item starts, so without its own
+  // progress the bar sat at "0 of N" for minutes (~4 rate-limited HubSpot
+  // searches per account). Emit 'phase' events so the UI can show it's alive.
   let taskStats = new Map();
+  const t0 = Date.now();
+  let lastPhaseEmit = 0;
+  emit('phase', { step: 1, steps: 2, label: 'Counting HubSpot tasks per account', done: 0, total: companies.length, skipped: 0 });
   try {
-    taskStats = await getTaskStatsForAccounts(companies.map((c) => c.id));
+    taskStats = await getTaskStatsForAccounts(companies.map((c) => c.id), {
+      onProgress: (p) => {
+        const now = Date.now();
+        if (now - lastPhaseEmit < 750 && p.done < p.total) return;
+        lastPhaseEmit = now;
+        emit('phase', {
+          step: 1, steps: 2,
+          label: p.stage === 'children' ? 'Looking up child communities' : 'Counting HubSpot tasks per account',
+          done: p.done || 0, total: p.total, skipped: p.skipped || 0, lastError: p.lastError || null, offline: !!p.offline,
+        });
+      },
+    });
   } catch (err) {
     console.warn(`[teamAm] Task stats fetch failed: ${err.message}`);
+    emit('phase', { step: 1, steps: 2, label: 'Task counts failed, continuing without them', done: 0, total: companies.length, skipped: 0, lastError: err.message });
   }
+  console.log(`[teamAm] task stats pass: ${taskStats.size}/${companies.length} accounts in ${Math.round((Date.now() - t0) / 1000)}s`);
+  emit('phase', { step: 2, steps: 2, label: 'Pulling tickets and deals per account', done: 0, total: companies.length, skipped: 0 });
   const errors = [];
   await mapWithConcurrency(companies, 3, async (company) => {
     setItemStatus(jobId, company.name, 'running');
