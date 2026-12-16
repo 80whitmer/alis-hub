@@ -27,6 +27,7 @@ const { runResidentPhotosJob }             = require('./residentPhotosJob');
 const { runIlIncidentTypesJob }            = require('./ilIncidentTypesJob');
 const { runRetCarePointsJob }              = require('./retCarePointsJob');
 const { runAlertSubscriptionsJob }         = require('./alertSubscriptionsJob');
+const { runRolePermissionsJob }            = require('./rolePermissionsJob');
 const { runAccountGlSyncJob }              = require('./accountGlSyncJob');
 
 /**
@@ -166,6 +167,9 @@ async function runTemplateJob(jobId, template, payload) {
 
       case 'alert-subscriptions':
         return await runAlertSubscriptionsJob(jobId, payload);
+
+      case 'role-permissions':
+        return await runRolePermissionsJob(jobId, payload);
 
       case 'account-gl-sync':
         return await runAccountGlSyncJob(jobId, payload);

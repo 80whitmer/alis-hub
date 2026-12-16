@@ -21,6 +21,11 @@ export const JOB_GROUPS = [
     c: { dot: 'bg-violet-500', heading: 'text-violet-700', tile: 'bg-violet-50/60 border-violet-200 hover:border-violet-400', stripe: 'border-l-violet-500', tint: 'bg-violet-50/70', chip: 'bg-violet-100 text-violet-700' },
   },
   {
+    key: 'security', title: 'Security & access', hint: 'Roles and permissions in ALIS Admin',
+    ids: ['role-permissions'],
+    c: { dot: 'bg-rose-500', heading: 'text-rose-700', tile: 'bg-rose-50/60 border-rose-200 hover:border-rose-400', stripe: 'border-l-rose-500', tint: 'bg-rose-50/70', chip: 'bg-rose-100 text-rose-700' },
+  },
+  {
     key: 'residents', title: 'Residents & care', hint: 'Bulk resident and care-item changes',
     ids: ['resident-move-out', 'care-item-assistance-level', 'care-item-reporting-label', 'resident-photos', 'resident-acuity-history', 'resident-evaluation-history', 'evaluation-answer-analysis', 'ret-care-points'],
     c: { dot: 'bg-teal-500', heading: 'text-teal-700', tile: 'bg-teal-50/60 border-teal-200 hover:border-teal-400', stripe: 'border-l-teal-500', tint: 'bg-teal-50/70', chip: 'bg-teal-100 text-teal-700' },

@@ -1611,6 +1611,98 @@
           }
         ]
       }
+    },
+    {
+      "id": "role-permissions",
+      "name": "Role Permissions (Admin)",
+      "description": "Adds or removes named permissions on a company's roles in ALIS Admin (Customers > Manage Company Roles). For each targeted role it opens Edit, ticks/unticks only the permissions you name, and saves. Use role \"*\" for every role and Except Roles to carve out exceptions (e.g. remove \"View AI Summaries\" from * except Company Administrator). Already-correct roles are left alone; if ticking a box makes ALIS flip other permissions too (a prerequisite cascade) that role is NOT saved and is flagged for review. Re-opens each saved role to confirm. Disabled roles are not touched. ALWAYS start with Dry run ON — it makes the clicks and reports, but never saves. Download the template, fill one row per rule, upload it (or use Advanced JSON).",
+      "category": "settings",
+      "icon": "🔐",
+      "timeout": 3600000,
+      "inputSchema": {
+        "type": "object",
+        "title": "Role Permissions",
+        "properties": {
+          "companyId": {
+            "type": "number",
+            "title": "ALIS Admin Company ID",
+            "description": "The number at the end of admin.alisonline.com/Customers/Roles/<id> (Leisure Care = 634).",
+            "examples": [
+              634
+            ]
+          },
+          "companyName": {
+            "type": "string",
+            "title": "Company / Account Name",
+            "examples": [
+              "Leisure Care LLC"
+            ]
+          },
+          "dryRun": {
+            "type": "boolean",
+            "title": "Dry run (make the clicks, do not Save)",
+            "default": true
+          },
+          "changes": {
+            "type": "array",
+            "title": "Permission changes",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "title": "Role",
+                  "description": "Exact role name as shown on Manage Company Roles (the leading \"1 \" is optional), or * for every role."
+                },
+                "exceptRoles": {
+                  "type": "string",
+                  "title": "Except Roles",
+                  "description": "Roles to skip, separated by commas. Mainly for use with role = *."
+                },
+                "permission": {
+                  "type": "string",
+                  "title": "Permission",
+                  "description": "Exact permission name as shown on the Edit Role page."
+                },
+                "action": {
+                  "type": "string",
+                  "title": "Action",
+                  "enum": [
+                    "remove",
+                    "add"
+                  ],
+                  "description": "remove = untick, add = tick."
+                }
+              },
+              "required": [
+                "role",
+                "permission",
+                "action"
+              ]
+            }
+          }
+        },
+        "required": [
+          "companyId",
+          "changes"
+        ],
+        "examples": [
+          {
+            "companyId": 634,
+            "companyName": "Leisure Care LLC",
+            "dryRun": true,
+            "changes": [
+              {
+                "role": "*",
+                "exceptRoles": "Company Administrator",
+                "permission": "View AI Summaries",
+                "action": "remove"
+              }
+            ]
+          }
+        ]
+      }
     }
   ]
 }
