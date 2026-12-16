@@ -90,6 +90,44 @@ export default function AlisAdminIdDiscovery({ accounts, companyHosts, onImporte
   const [discoverSource, setDiscoverSource] = useState('discover');
   const [checkingAudit, setCheckingAudit] = useState(false);
   const [activityLog, setActivityLog] = useState([]);
+  // Saved ambiguous findings from past Discover runs (persisted server-side,
+  // so they're still here after a reload) and the dismissed ones, which are
+  // never re-raised unless restored.
+  const [findings, setFindings] = useState([]);
+  const [dismissed, setDismissed] = useState([]);
+  const [showDismissed, setShowDismissed] = useState(false);
+  const [showUnresolved, setShowUnresolved] = useState(false);
+
+  async function loadFindings() {
+    try {
+      const [p, d] = await Promise.all([
+        fetch('/api/account-truth/company-alignment/findings').then((r) => r.json()),
+        fetch('/api/account-truth/company-alignment/findings?status=dismissed').then((r) => r.json()),
+      ]);
+      setFindings(p.rows || []);
+      setDismissed(d.rows || []);
+    } catch {
+      // Non-critical — a fresh Discover run re-saves anything still unresolved.
+    }
+  }
+
+  async function handleDismissFinding(alisAdminCompanyId, restore = false) {
+    // Drop any pick made for it so a dismissed row can't be imported by accident.
+    setSelections((prev) => {
+      const next = { ...prev };
+      delete next[`find:${alisAdminCompanyId}`];
+      return next;
+    });
+    try {
+      await fetch(`/api/account-truth/company-alignment/findings/${alisAdminCompanyId}/dismiss`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ restore }),
+      });
+    } finally {
+      await loadFindings();
+    }
+  }
 
   async function loadAlignment() {
     try {
@@ -121,7 +159,7 @@ export default function AlisAdminIdDiscovery({ accounts, companyHosts, onImporte
     }
   }
 
-  useEffect(() => { loadAlignment(); loadActivityLog(); }, []);
+  useEffect(() => { loadAlignment(); loadActivityLog(); loadFindings(); }, []);
 
   function applyDiscoveryJob(job) {
     if (job.status === 'running') {
@@ -138,7 +176,9 @@ export default function AlisAdminIdDiscovery({ accounts, companyHosts, onImporte
       setDiscoverResult(job.result);
       const initial = {};
       job.result.autoMatched.forEach((m, i) => { initial[`auto:${i}`] = m; });
+      (job.result.hostFills || []).forEach((m, i) => { initial[`fill:${i}`] = m; });
       setSelections(initial);
+      loadFindings(); // the run just saved its ambiguous rows server-side
     }
   }
 
@@ -217,7 +257,7 @@ export default function AlisAdminIdDiscovery({ accounts, companyHosts, onImporte
     setCustomRows({});
     setApplyResult(null);
     try {
-      const slim = accounts.map((a) => ({ id: a.hubspot_company_id, name: a.company_name, alisAdminCompanyId: a.alis_admin_company_id }));
+      const slim = accounts.map((a) => ({ id: a.hubspot_company_id, name: a.company_name, alisAdminCompanyId: a.alis_admin_company_id, companyHost: a.company_host }));
       const res = await fetch('/api/account-truth/alis-admin-ids/discover/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -292,10 +332,13 @@ export default function AlisAdminIdDiscovery({ accounts, companyHosts, onImporte
   }
 
   async function handleApply() {
-    const rows = Object.values(selections).map((m) => ({
+    const rows = Object.entries(selections).map(([key, m]) => ({
       hubspotCompanyId: m.hubspotCompanyId, companyName: m.companyName,
       alisAdminCompanyId: m.alisAdminCompanyId, companyHost: m.companyHost || undefined,
       alisCompanyName: m.alisCompanyName || undefined,
+      // A human picked this company out of an ambiguous list and clicked
+      // Import — that's the confirmation, so record it as such.
+      ...(key.startsWith('amb:') || key.startsWith('find:') ? { crmIdConfirmed: true } : {}),
     }));
     if (rows.length === 0) return;
     setApplying(true);
@@ -305,7 +348,7 @@ export default function AlisAdminIdDiscovery({ accounts, companyHosts, onImporte
       setApplyResult(`Imported ${body.adminIdsImported} admin ID(s), ${body.hostsImported} subdomain(s).`);
       setDiscoverResult(null);
       setSelections({});
-      await Promise.all([onImported?.(), loadAlignment()]);
+      await Promise.all([onImported?.(), loadAlignment(), loadFindings()]);
     } catch (err) {
       setDiscoverError(err.message);
     } finally {
@@ -334,6 +377,27 @@ export default function AlisAdminIdDiscovery({ accounts, companyHosts, onImporte
   const mappedIdCount = accounts.filter((a) => a.alis_admin_company_id).length;
   const mappedHostCount = accounts.filter((a) => a.company_host).length;
   const confirmedCount = alignment.filter((r) => r.crm_id_confirmed).length;
+
+  // Rows needing a human pick: a Check Last Audit result carries its own
+  // (unsaved) ambiguous list; everything from Discover & Align comes from the
+  // saved findings so it survives a reload and never re-asks about dismissed ones.
+  const reviewRows = discoverResult?.sourceReport
+    ? (discoverResult.ambiguous || []).map((row, i) => ({ key: `amb:${i}`, row }))
+    : findings.map((row) => ({ key: `find:${row.alisAdminCompanyId}`, row }));
+
+  // The still-missing call-out: accounts that lack an ID and/or subdomain and
+  // aren't already waiting on a saved finding's candidates.
+  const findingCandidateIds = new Set(findings.flatMap((f) => f.candidates.map((c) => c.hubspotCompanyId)));
+  const unresolved = accounts
+    .filter((a) => !a.alis_admin_company_id || !a.company_host)
+    .map((a) => ({
+      id: a.hubspot_company_id,
+      name: a.company_name,
+      missingId: !a.alis_admin_company_id,
+      missingHost: !a.company_host,
+      hasSuggestion: findingCandidateIds.has(a.hubspot_company_id),
+    }))
+    .sort((a, b) => Number(a.hasSuggestion) - Number(b.hasSuggestion) || (a.name || '').localeCompare(b.name || ''));
 
   return (
     <div className="flex flex-col gap-2">
@@ -386,9 +450,9 @@ export default function AlisAdminIdDiscovery({ accounts, companyHosts, onImporte
         </div>
       )}
       {discoverError && <p className="text-xs text-error max-w-md">{discoverError}</p>}
-      {discoverResult && (
+      {(discoverResult || reviewRows.length > 0) && (
         <div className="border border-neutral-200 rounded-lg p-3 bg-white max-w-2xl">
-          <p className="text-xs mb-2">
+          {discoverResult && <p className="text-xs mb-2">
             {discoverResult.sourceReport ? (
               <>
                 Checked against the CRM ID Audit (bulk) report from {new Date(discoverResult.sourceReport.generatedAt).toLocaleDateString()} —{' '}
@@ -399,15 +463,33 @@ export default function AlisAdminIdDiscovery({ accounts, companyHosts, onImporte
                 {discoverResult.directoryCount} companies found in ALIS admin —{' '}
                 {discoverResult.autoMatched.length} confident match{discoverResult.autoMatched.length === 1 ? '' : 'es'}
                 {discoverResult.crmIdMatchCount > 0 && <> ({discoverResult.crmIdMatchCount} by CRM ID)</>},{' '}
-                {discoverResult.ambiguous.length} need review,{' '}
-                {discoverResult.noCandidate.length} no name match found
+                {discoverResult.ambiguous.length} need review (saved below),{' '}
+                {discoverResult.hostFills?.length > 0 && <>{discoverResult.hostFills.length} missing subdomain{discoverResult.hostFills.length === 1 ? '' : 's'} found from known IDs,{' '}</>}
+                {discoverResult.noCandidate.length} ALIS companies with no match in your portfolio
                 {discoverResult.alreadyMapped?.length > 0 && <>, {discoverResult.alreadyMapped.length} already mapped</>}
                 {discoverResult.noAlisId.length > 0 && <>, {discoverResult.noAlisId.length} row(s) had no id in the link</>}
                 {discoverResult.crmIdReadFailures > 0 && <>, {discoverResult.crmIdReadFailures} CRM ID read failure{discoverResult.crmIdReadFailures === 1 ? '' : 's'} (fell back to name matching)</>}.
+                {discoverResult.findings?.suppressed > 0 && <> {discoverResult.findings.suppressed} previously dismissed/applied finding(s) not re-raised.</>}
               </>
             )}
-          </p>
-          {discoverResult.autoMatched.length > 0 && (
+          </p>}
+          {discoverResult?.hostFills?.length > 0 && (
+            <>
+              <p className="text-xs font-semibold mb-1">Missing subdomains found from IDs you already have (checked = will import)</p>
+              <div className="max-h-40 overflow-y-auto mb-2">
+                {discoverResult.hostFills.map((m, i) => {
+                  const key = `fill:${i}`;
+                  return (
+                    <label key={key} className="flex items-center gap-2 text-xs py-0.5">
+                      <input type="checkbox" checked={Boolean(selections[key])} onChange={(e) => toggleAutoMatch(key, m, e.target.checked)} />
+                      <span><strong>{m.companyName}</strong> (admin id {m.alisAdminCompanyId}) → subdomain <strong>{m.companyHost}</strong></span>
+                    </label>
+                  );
+                })}
+              </div>
+            </>
+          )}
+          {discoverResult?.autoMatched?.length > 0 && (
             <>
               <p className="text-xs font-semibold mb-1">Confident matches (checked = will import subdomain + admin ID)</p>
               <div className="max-h-40 overflow-y-auto mb-2">
@@ -419,6 +501,8 @@ export default function AlisAdminIdDiscovery({ accounts, companyHosts, onImporte
                       <span><strong>{m.alisCompanyName}</strong> (id {m.alisAdminCompanyId}{m.companyHost ? `, ${m.companyHost}` : ''}) → {m.companyName}</span>
                       {m.matchMethod === 'crmId' ? (
                         <span className="text-accent-600 font-medium">CRM ID match</span>
+                      ) : m.matchMethod === 'subdomain' ? (
+                        <span className="text-accent-600 font-medium">subdomain match</span>
                       ) : (
                         <span className="text-neutral-400">name match {Math.round(m.score * 100)}%</span>
                       )}
@@ -428,17 +512,17 @@ export default function AlisAdminIdDiscovery({ accounts, companyHosts, onImporte
               </div>
             </>
           )}
-          {discoverResult.ambiguous.length > 0 && (
+          {reviewRows.length > 0 && (
             <>
-              <p className="text-xs font-semibold mb-1">Needs review — pick the right company, or leave as Skip</p>
-              <div className="max-h-40 overflow-y-auto mb-2">
-                {discoverResult.ambiguous.map((row, i) => {
-                  const key = `amb:${i}`;
+              <p className="text-xs font-semibold mb-1">Needs your confirmation ({reviewRows.length}) — pick the right company, or leave as Skip. Saved, so these stay here until you resolve or dismiss them.</p>
+              <div className="max-h-64 overflow-y-auto mb-2">
+                {reviewRows.map(({ key, row }) => {
                   const chosen = selections[key];
                   const isCustom = customRows[key];
                   return (
                     <div key={key} className="flex items-center gap-2 text-xs py-0.5 flex-wrap">
                       <span><strong>{row.alisCompanyName}</strong> (id {row.alisAdminCompanyId}{row.companyHost ? `, ${row.companyHost}` : ''})</span>
+                      {row.reason && <span className="basis-full text-[11px] text-neutral-400 pl-1">{row.reason}</span>}
                       <span>→</span>
                       {isCustom ? (
                         <>
@@ -490,6 +574,16 @@ export default function AlisAdminIdDiscovery({ accounts, companyHosts, onImporte
                           <option value="__custom__">Other company… (search)</option>
                         </select>
                       )}
+                      {key.startsWith('find:') && (
+                        <button
+                          type="button"
+                          onClick={() => handleDismissFinding(row.alisAdminCompanyId)}
+                          title="Not one of our accounts / not worth matching — stop asking about this ALIS company (restorable)"
+                          className="text-neutral-400 hover:text-neutral-600 underline"
+                        >
+                          dismiss
+                        </button>
+                      )}
                     </div>
                   );
                 })}
@@ -499,6 +593,42 @@ export default function AlisAdminIdDiscovery({ accounts, companyHosts, onImporte
           <button onClick={handleApply} className="btn btn-sm btn-accent" disabled={applying || selectedCount === 0}>
             {applying ? 'Importing…' : `Import Selected (${selectedCount})`}
           </button>
+        </div>
+      )}
+
+      {dismissed.length > 0 && (
+        <div className="text-[11px] text-neutral-400">
+          <button type="button" className="underline" onClick={() => setShowDismissed((v) => !v)}>
+            {showDismissed ? 'Hide' : 'Show'} {dismissed.length} dismissed finding{dismissed.length === 1 ? '' : 's'}
+          </button>
+          {showDismissed && dismissed.map((f) => (
+            <div key={f.alisAdminCompanyId} className="flex items-center gap-2 py-0.5">
+              <span>{f.alisCompanyName} (id {f.alisAdminCompanyId})</span>
+              <button type="button" className="underline" onClick={() => handleDismissFinding(f.alisAdminCompanyId, true)}>restore</button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {unresolved.length > 0 && (
+        <div className="text-[11px] text-neutral-500">
+          <button type="button" className="underline" onClick={() => setShowUnresolved((v) => !v)}>
+            {showUnresolved ? 'Hide' : 'Show'} still missing: {unresolved.filter((u) => u.missingId).length} without an admin ID, {unresolved.filter((u) => u.missingHost).length} without a subdomain
+          </button>
+          {showUnresolved && (
+            <div className="max-h-48 overflow-y-auto mt-1 border border-neutral-100 rounded p-1.5 bg-white">
+              {unresolved.map((u) => (
+                <div key={u.id} className="py-0.5">
+                  <strong>{u.name}</strong>{' '}
+                  <span className="text-neutral-400">
+                    {[u.missingId && 'no admin ID', u.missingHost && 'no subdomain'].filter(Boolean).join(', ')}
+                    {u.hasSuggestion && ' · has a suggestion to review above'}
+                  </span>
+                </div>
+              ))}
+              <p className="text-neutral-400 pt-1">Fix any of these with the template, or override a single account's admin ID directly — nothing here is locked.</p>
+            </div>
+          )}
         </div>
       )}
 

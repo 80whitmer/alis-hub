@@ -711,6 +711,12 @@ async function initDb() {
       domains            TEXT
     );
   `);
+  // Who raised the Jira ticket — lets the Jira sweep filter to "mine" (assignee or reporter).
+  try {
+    db.run(`ALTER TABLE jira_issues ADD COLUMN reporter TEXT;`);
+  } catch {
+    // Column already exists — fine.
+  }
 
   // 2026) — this app has no calendar API integration (no OAuth flow for
   // any provider exists anywhere in the codebase; HubSpot's own
@@ -1044,7 +1050,69 @@ async function initDb() {
     );
   `);
 
+  // Discover & Align's saved "needs a human" findings (Dec 2026, Aaron: "hone
+  // in on discovery and saving and presenting for confirmation any
+  // ambiguous findings"). One row per ALIS admin company (the directory row
+  // is the thing that's ambiguous, not any HubSpot company), so a re-run
+  // refreshes candidates in place and never re-asks about something already
+  // dismissed or applied. status: pending | dismissed | applied.
+  db.run(`
+    CREATE TABLE IF NOT EXISTS alignment_findings (
+      alis_admin_company_id TEXT PRIMARY KEY,
+      alis_company_name     TEXT,
+      company_host          TEXT,
+      candidates_json       TEXT,
+      reason                TEXT,
+      status                TEXT NOT NULL DEFAULT 'pending',
+      found_at              TEXT,
+      resolved_at           TEXT
+    );
+  `);
+
   saveToDisk();
+}
+
+/**
+ * Saves a discovery run's ambiguous rows. New ids become 'pending'; an id
+ * already pending just gets fresh candidates; dismissed/applied ids are left
+ * alone (returned in `suppressed` so the run summary can still say so).
+ */
+function saveAlignmentFindings(rows) {
+  const now = new Date().toISOString();
+  let suppressed = 0;
+  for (const r of rows) {
+    const id = String(r.alisAdminCompanyId);
+    const existing = queryOne('SELECT status FROM alignment_findings WHERE alis_admin_company_id = ?', [id]);
+    if (existing && existing.status !== 'pending') { suppressed++; continue; }
+    run(
+      `INSERT INTO alignment_findings (alis_admin_company_id, alis_company_name, company_host, candidates_json, reason, status, found_at)
+       VALUES (?, ?, ?, ?, ?, 'pending', ?)
+       ON CONFLICT(alis_admin_company_id) DO UPDATE SET
+         alis_company_name = excluded.alis_company_name, company_host = excluded.company_host,
+         candidates_json = excluded.candidates_json, reason = excluded.reason`,
+      [id, r.alisCompanyName || null, r.companyHost || null, JSON.stringify(r.candidates || []), r.reason || null, now]
+    );
+  }
+  return { saved: rows.length - suppressed, suppressed };
+}
+
+function listAlignmentFindings(status = 'pending') {
+  return queryAll('SELECT * FROM alignment_findings WHERE status = ? ORDER BY alis_company_name', [status]).map((r) => ({
+    alisAdminCompanyId: r.alis_admin_company_id,
+    alisCompanyName: r.alis_company_name,
+    companyHost: r.company_host,
+    candidates: r.candidates_json ? JSON.parse(r.candidates_json) : [],
+    reason: r.reason,
+    status: r.status,
+    foundAt: r.found_at,
+  }));
+}
+
+function setAlignmentFindingStatus(alisAdminCompanyId, status) {
+  return run(
+    'UPDATE alignment_findings SET status = ?, resolved_at = ? WHERE alis_admin_company_id = ?',
+    [status, status === 'pending' ? null : new Date().toISOString(), String(alisAdminCompanyId)]
+  );
 }
 
 function listAlisAdminIds() {
@@ -1297,13 +1365,13 @@ function getCompanyIdForHost(host) {
 
 function upsertJiraIssue(i) {
   run(
-    `INSERT OR REPLACE INTO jira_issues (issue_key, project, summary, status, status_category, assignee, request_type, alis_host, hubspot_company_id, created_at, updated_at, resolved_at, url, fetched_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [i.key, i.project, i.summary, i.status, i.statusCategory, i.assignee, i.requestType, i.host, i.companyId, i.createdAt, i.updatedAt, i.resolvedAt, i.url, new Date().toISOString()]
+    `INSERT OR REPLACE INTO jira_issues (issue_key, project, summary, status, status_category, assignee, reporter, request_type, alis_host, hubspot_company_id, created_at, updated_at, resolved_at, url, fetched_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [i.key, i.project, i.summary, i.status, i.statusCategory, i.assignee, i.reporter || null, i.requestType, i.host, i.companyId, i.createdAt, i.updatedAt, i.resolvedAt, i.url, new Date().toISOString()]
   );
 }
 
-const jiraRow = (r) => ({ key: r.issue_key, project: r.project, summary: r.summary, status: r.status, statusCategory: r.status_category, assignee: r.assignee, requestType: r.request_type, host: r.alis_host, companyId: r.hubspot_company_id, createdAt: r.created_at, updatedAt: r.updated_at, resolvedAt: r.resolved_at, url: r.url });
+const jiraRow = (r) => ({ key: r.issue_key, project: r.project, summary: r.summary, status: r.status, statusCategory: r.status_category, assignee: r.assignee, reporter: r.reporter, requestType: r.request_type, host: r.alis_host, companyId: r.hubspot_company_id, createdAt: r.created_at, updatedAt: r.updated_at, resolvedAt: r.resolved_at, url: r.url });
 
 function listJiraIssues({ companyId = null, host = null, limit = 50 } = {}) {
   const where = []; const params = [];
@@ -1313,7 +1381,7 @@ function listJiraIssues({ companyId = null, host = null, limit = 50 } = {}) {
 }
 
 /** Free-text search over stored issues (key, title, assignee, status, ALIS subdomain, request type). */
-function searchJiraIssues({ q = '', project = null, openOnly = false, limit = 25 } = {}) {
+function searchJiraIssues({ q = '', project = null, openOnly = false, limit = 25, filter = null, sort = null, dir = 'desc' } = {}) {
   const where = []; const params = [];
   for (const term of String(q).toLowerCase().split(/\s+/).filter(Boolean).slice(0, 6)) {
     where.push(`(LOWER(issue_key) LIKE ? OR LOWER(summary) LIKE ? OR LOWER(COALESCE(assignee,'')) LIKE ? OR LOWER(COALESCE(status,'')) LIKE ? OR LOWER(COALESCE(alis_host,'')) LIKE ? OR LOWER(COALESCE(request_type,'')) LIKE ?)`);
@@ -1322,8 +1390,20 @@ function searchJiraIssues({ q = '', project = null, openOnly = false, limit = 25
   if (project) { where.push('project = ?'); params.push(String(project).toUpperCase()); }
   if (openOnly) where.push("COALESCE(status_category,'') != 'done'");
   const w = where.length ? 'WHERE ' + where.join(' AND ') : '';
+  const cap = Math.min(Math.max(1, limit), 200);
+  // Sortable columns: submitted date, or days open (created -> resolved for done tickets, else -> today).
+  const d = String(dir).toLowerCase() === 'asc' ? 'ASC' : 'DESC';
+  const order = sort === 'created' ? `created_at ${d}, updated_at DESC`
+    : sort === 'open' ? `(julianday(CASE WHEN status_category = 'done' AND resolved_at IS NOT NULL THEN resolved_at ELSE date('now') END) - julianday(created_at)) ${d}, updated_at DESC`
+    : 'updated_at DESC';
+  // `filter` is an optional JS predicate on the normalized row (used for "mine" / "my clients",
+  // which can't be expressed in SQL); it runs over every SQL match so the total stays accurate.
+  if (typeof filter === 'function') {
+    const all = queryAll(`SELECT * FROM jira_issues ${w} ORDER BY ${order}`, params).map(jiraRow).filter(filter);
+    return { total: all.length, issues: all.slice(0, cap) };
+  }
   const total = queryAll(`SELECT COUNT(*) AS n FROM jira_issues ${w}`, params)[0]?.n || 0;
-  const issues = queryAll(`SELECT * FROM jira_issues ${w} ORDER BY updated_at DESC LIMIT ?`, [...params, Math.min(Math.max(1, limit), 200)]).map(jiraRow);
+  const issues = queryAll(`SELECT * FROM jira_issues ${w} ORDER BY ${order} LIMIT ?`, [...params, cap]).map(jiraRow);
   return { total, issues };
 }
 
@@ -2697,4 +2777,5 @@ module.exports = {
   replacePortfolioUsageSnapshot, listPortfolioUsageSnapshots, countPortfolioUsageSnapshotCompanies,
   upsertCompanyAlignment, setCompanyAlignmentDrift, listCompanyAlignment,
   logCompanyAlignmentActivity, listCompanyAlignmentActivityLog, deleteCompanyAlignmentActivityLogEntry,
+  saveAlignmentFindings, listAlignmentFindings, setAlignmentFindingStatus,
 };

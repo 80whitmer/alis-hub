@@ -88,6 +88,31 @@ async function discoverAlisAdminIds(companies, { onProgress, isCancelled } = {})
   const unmapped = companies.filter((c) => !c.alisAdminCompanyId);
   const indexed = unmapped.map((c) => ({ company: c, normalized: normalizeName(c.name) }));
   const byHubspotId = new Map(unmapped.map((c) => [String(c.id).trim(), c]));
+  // Subdomain ("Text Key") index of still-unmapped companies that already
+  // have one on file (Dec 2026: the alignment template left a few companies
+  // with a subdomain but no admin ID) — a directory row whose Text Key equals
+  // one of these is the strongest non-CRM-ID signal there is, far better than
+  // name similarity. A subdomain shared by several accounts is NOT confident.
+  const hostIndex = new Map();
+  for (const c of unmapped) {
+    for (const h of String(c.companyHost || '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean)) {
+      if (!hostIndex.has(h)) hostIndex.set(h, []);
+      hostIndex.get(h).push(c);
+    }
+  }
+  // The reverse gap: companies that already have an admin ID but no
+  // subdomain. The directory row for that exact ID carries its Text Key, so
+  // this is a lookup, not a guess.
+  const directoryById = new Map(directory.filter((r) => r.alisAdminCompanyId).map((r) => [String(r.alisAdminCompanyId), r]));
+  const hostFills = companies
+    .filter((c) => c.alisAdminCompanyId && !c.companyHost && directoryById.get(String(c.alisAdminCompanyId))?.companyHost)
+    .map((c) => {
+      const row = directoryById.get(String(c.alisAdminCompanyId));
+      return {
+        hubspotCompanyId: c.id, companyName: c.name, alisAdminCompanyId: String(c.alisAdminCompanyId),
+        alisCompanyName: row.companyName, companyHost: row.companyHost, matchMethod: 'idLookup', score: 1,
+      };
+    });
   // Every ALIS admin company id that's ALREADY correctly on file somewhere
   // (Sep 2026, Aaron: "what are we matching here???" — a directory row for
   // a company that's already mapped was landing in "needs review" with only
@@ -128,6 +153,30 @@ async function discoverAlisAdminIds(companies, { onProgress, isCancelled } = {})
     }
     if (alreadyAssignedIds.has(String(row.alisAdminCompanyId))) {
       alreadyMapped.push(row);
+      continue;
+    }
+
+    const hostMatches = row.companyHost ? (hostIndex.get(row.companyHost.trim().toLowerCase()) || []) : [];
+    if (hostMatches.length === 1) {
+      autoMatched.push({
+        hubspotCompanyId: hostMatches[0].id,
+        companyName: hostMatches[0].name,
+        alisAdminCompanyId: row.alisAdminCompanyId,
+        alisCompanyName: row.companyName,
+        companyHost: row.companyHost,
+        score: 1,
+        matchMethod: 'subdomain',
+      });
+      continue;
+    }
+    if (hostMatches.length > 1) {
+      ambiguous.push({
+        alisCompanyName: row.companyName,
+        alisAdminCompanyId: row.alisAdminCompanyId,
+        companyHost: row.companyHost || null,
+        reason: `Subdomain "${row.companyHost}" is on file for ${hostMatches.length} accounts.`,
+        candidates: hostMatches.slice(0, MAX_CANDIDATES).map((c) => ({ hubspotCompanyId: c.id, companyName: c.name, score: 1 })),
+      });
       continue;
     }
 
@@ -175,6 +224,7 @@ async function discoverAlisAdminIds(companies, { onProgress, isCancelled } = {})
         for (let j = i; j < needsCrmIdCheck.length; j++) {
           const { row: skippedRow, scored: skippedScored } = needsCrmIdCheck[j];
           ambiguous.push({
+            reason: 'Cancelled before the CRM ID tie-break ran.',
             alisCompanyName: skippedRow.companyName,
             alisAdminCompanyId: skippedRow.alisAdminCompanyId,
             companyHost: skippedRow.companyHost || null,
@@ -218,6 +268,9 @@ async function discoverAlisAdminIds(companies, { onProgress, isCancelled } = {})
           alisCompanyName: row.companyName,
           alisAdminCompanyId: row.alisAdminCompanyId,
           companyHost: row.companyHost || null,
+          reason: scored.length > 1 && scored[0].score >= AUTO_MATCH_THRESHOLD
+            ? 'Two or more accounts have near-identical names; CRM ID did not settle it.'
+            : 'Name is only a partial match and the CRM ID did not settle it.',
           candidates: scored.slice(0, MAX_CANDIDATES).map((m) => ({
             hubspotCompanyId: m.company.id,
             companyName: m.company.name,
@@ -230,7 +283,7 @@ async function discoverAlisAdminIds(companies, { onProgress, isCancelled } = {})
     await page.context().close();
   }
 
-  progress({ message: `Done. ${autoMatched.length} confident match(es) (${crmIdMatchCount} by CRM ID), ${ambiguous.length} need review, ${noCandidate.length} no match found.` });
+  progress({ message: `Done. ${autoMatched.length} confident match(es) (${crmIdMatchCount} by CRM ID), ${hostFills.length} missing subdomain(s) filled from known IDs, ${ambiguous.length} saved for review, ${noCandidate.length} no match found.` });
 
   return {
     scrapedAt: new Date().toISOString(),
@@ -238,6 +291,7 @@ async function discoverAlisAdminIds(companies, { onProgress, isCancelled } = {})
     crmIdMatchCount,
     crmIdReadFailures,
     autoMatched,
+    hostFills,
     ambiguous,
     // ALIS admin companies with no id parsed from their row (link markup
     // didn't match what this scraper expects — see companiesPage.js's

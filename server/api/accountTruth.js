@@ -33,6 +33,7 @@ const {
   listCompanyHosts, listPortfolioUsageSnapshots,
   upsertCompanyHost, upsertCompanyAlignment, listCompanyAlignment,
   logCompanyAlignmentActivity, listCompanyAlignmentActivityLog, deleteCompanyAlignmentActivityLogEntry,
+  listAlignmentFindings, setAlignmentFindingStatus,
 } = require('../db/database');
 
 // PUT /api/account-truth/:id/alis-admin-id
@@ -177,6 +178,9 @@ router.post('/company-alignment/import', (req, res) => {
     if (alisAdminCompanyId) {
       setAlisAdminId({ hubspotCompanyId, companyName, alisAdminCompanyId });
       adminIdsImported++;
+      // Resolves any saved Discover finding for this ALIS company, however
+      // it got resolved (picked in review, template, or another flow).
+      setAlignmentFindingStatus(alisAdminCompanyId, 'applied');
     }
     if (alisCompanyName !== undefined || crmIdConfirmed !== undefined) {
       upsertCompanyAlignment(hubspotCompanyId, { alisCompanyName, crmIdConfirmed });
@@ -190,6 +194,21 @@ router.post('/company-alignment/import', (req, res) => {
     );
   }
   res.json({ hostsImported, adminIdsImported, alignmentImported });
+});
+
+// GET /api/account-truth/company-alignment/findings?status=pending|dismissed
+// — Discover & Align's saved ambiguous rows awaiting a human decision.
+router.get('/company-alignment/findings', (req, res) => {
+  const status = req.query.status === 'dismissed' ? 'dismissed' : 'pending';
+  res.json({ rows: listAlignmentFindings(status) });
+});
+
+// POST /api/account-truth/company-alignment/findings/:alisAdminCompanyId/dismiss
+// Body { restore: true } puts a dismissed finding back to pending. Dismissed
+// ones are never re-raised by later Discover runs (nothing is deleted).
+router.post('/company-alignment/findings/:alisAdminCompanyId/dismiss', (req, res) => {
+  setAlignmentFindingStatus(req.params.alisAdminCompanyId, req.body?.restore ? 'pending' : 'dismissed');
+  res.status(204).end();
 });
 
 // GET /api/account-truth/company-alignment/activity-log — the audit log of

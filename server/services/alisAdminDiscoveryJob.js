@@ -12,6 +12,7 @@
  */
 const { discoverAlisAdminIds } = require('./alisCompanyDiscovery');
 const { broadcast } = require('../api/broadcaster');
+const { saveAlignmentFindings } = require('../db/database');
 
 const STREAM_CHANNEL = 'alis-admin-discovery';
 
@@ -45,6 +46,13 @@ function startDiscovery(companies) {
     },
   })
     .then((result) => {
+      // Ambiguous rows are persisted (not just held in this in-memory job
+      // state) so the review survives a reload or server restart.
+      try {
+        result.findings = saveAlignmentFindings(result.ambiguous || []);
+      } catch (err) {
+        console.error('[alisAdminDiscoveryJob] Failed to save findings:', err.message);
+      }
       state.status = cancelRequested ? 'cancelled' : 'done';
       state.result = result;
       state.finishedAt = new Date().toISOString();
