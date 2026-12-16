@@ -27,6 +27,43 @@ async function navigateToBillingSettings(page, billingSettingsUrl) {
 }
 
 /**
+ * Switch the Billing Settings page to a payer tab (Private, Medicaid, Insurance,
+ * "City of Virginia Beach", ...) and land on its Revenue pane. Payer tabs are the
+ * links to /Tabs/Accounts/{payerId} (same discovery accountGlPage.getPayerAccountId uses).
+ */
+async function selectPayerTab(page, payerName) {
+  const want = String(payerName || 'Private').trim().toLowerCase();
+  await page.waitForSelector('a[href*="/Tabs/Accounts/"]', { timeout: 45000 }).catch(() => {});
+  const tabs = page.locator('a[href*="/Tabs/Accounts/"]');
+  const info = await tabs.evaluateAll((els) =>
+    els.map((a) => ({ text: a.textContent.trim(), href: a.getAttribute('href') }))
+  );
+  const idx = info.findIndex((l) => l.text.toLowerCase() === want && /\/Tabs\/Accounts\/\d+$/.test(l.href));
+  if (idx === -1) {
+    throw new Error(
+      `Payer tab "${payerName}" not found on this community's Billing Settings. Tabs seen: ` +
+      (info.filter((l) => /\/Tabs\/Accounts\/\d+$/.test(l.href)).map((l) => l.text).join(', ') || '(none)')
+    );
+  }
+  const tab = tabs.nth(idx);
+  const alreadyActive = await tab.evaluate((a) => a.classList.contains('mt-isActive'));
+  if (!alreadyActive) {
+    await tab.click({ timeout: 8000 }).catch(() => tab.click({ force: true }));
+    await page.waitForLoadState('networkidle').catch(() => {});
+    await page.waitForTimeout(1500);
+  }
+
+  // Make sure the Revenue sidebar section is showing (billing items live there).
+  const revenueLink = page.locator('a:has-text("Revenue")').first();
+  if (await revenueLink.isVisible().catch(() => false)) {
+    await revenueLink.click().catch(() => {});
+    await page.waitForLoadState('networkidle').catch(() => {});
+    await page.waitForTimeout(1000);
+  }
+  return true;
+}
+
+/**
  * Find a billing item by name and return the row element
  * The table structure is: Name column contains item name in a <p> tag
  */
@@ -59,6 +96,51 @@ async function findBillingItem(page, itemName) {
  * @param {string} syncDate - Date to use for the sync (YYYY-MM-DD format)
  * @param {string} jobId - Job ID for logging GL sync details (optional)
  */
+/**
+ * Select the "Existing Value" option in a Sync Historical GL Records dropdown.
+ * Rules: exact match on value/label first. If the wanted value is a word (no digits,
+ * e.g. "Revenue", "Accounts Receivable") or an account number that isn't in the list,
+ * fall back to the "Unspecified" option. Throws (fast) listing the real options if
+ * neither is available. Returns the label that was selected.
+ */
+async function selectExistingGL(dropdown, wanted, label = 'GL', exact = false) {
+  const opts = await dropdown.evaluate(sel =>
+    Array.from(sel.options).map(o => ({ value: o.value, text: (o.textContent || '').trim() }))
+  );
+  const norm = s => String(s || '').trim().toLowerCase();
+  const find = w => opts.find(o => norm(o.value) === norm(w) || norm(o.text) === norm(w));
+
+  const want = String(wanted || '').trim();
+
+  // exact mode (item.gl_old_exact): the old value is a named GL account (e.g. "Care/Gross Market Rent").
+  // Select it only if it is literally in the dropdown; never fall back to "Unspecified".
+  if (exact) {
+    const hit = find(want);
+    if (!hit) {
+      throw new Error(`${label}: exact old value "${want}" not in dropdown (nothing to migrate?). Available: ${opts.map(o => `"${o.text}"`).join(', ') || '(none)'}`);
+    }
+    await dropdown.selectOption({ value: hit.value }, { timeout: 5000 });
+    return hit.text || hit.value;
+  }
+  const isWord = want === '' || !/\d/.test(want);
+
+  let match = !isWord ? find(want) : null;
+  if (!match) {
+    match = find('Unspecified');
+    if (match) {
+      console.log(`[GL Sync]   ℹ ${label}: "${want || '(blank)'}" ${isWord ? 'is a word' : 'not in dropdown'} - falling back to "Unspecified"`);
+    }
+  }
+  if (!match) {
+    throw new Error(
+      `${label}: no matching existing-value option for "${want}" and no "Unspecified" option. ` +
+      `Available: ${opts.map(o => `"${o.text}"`).join(', ') || '(none)'}`
+    );
+  }
+  await dropdown.selectOption({ value: match.value }, { timeout: 5000 });
+  return match.text || match.value;
+}
+
 async function updateGLAccount(page, itemName, glOld, glNew, discounts = {}, syncDate = null, jobId = null) {
   try {
     // Find the item row
@@ -259,8 +341,8 @@ async function updateGLAccount(page, itemName, glOld, glNew, discounts = {}, syn
         console.log(`[GL Sync]   DEBUG - Dropdown disabled attr: ${dropdownDisabled}, isEnabled: ${isDropdownEnabled}`);
 
         if (isDropdownEnabled) {
-          await existingDropdown.selectOption(glOld);
-          console.log(`[GL Sync]   ✓ Selected existing GL value: ${glOld}`);
+          const picked = await selectExistingGL(existingDropdown, glOld, 'GL Account', !!discounts.exactOld);
+          console.log(`[GL Sync]   ✓ Selected existing GL value: ${picked}`);
         } else {
           console.log(`[GL Sync]   ⚠ Existing value dropdown not enabled`);
         }
@@ -345,8 +427,8 @@ async function updateGLAccount(page, itemName, glOld, glNew, discounts = {}, syn
         const isDisc1DropdownEnabled = await disc1ExistingDropdown.isEnabled().catch(() => false);
 
         if (isDisc1DropdownEnabled) {
-          await disc1ExistingDropdown.selectOption(discounts.disc1_old);
-          console.log(`[GL Sync]   ✓ Selected discount existing value: ${discounts.disc1_old}`);
+          const picked = await selectExistingGL(disc1ExistingDropdown, discounts.disc1_old, 'Discount GL 1');
+          console.log(`[GL Sync]   ✓ Selected discount existing value: ${picked}`);
         } else {
           console.log(`[GL Sync]   ⚠ Discount existing dropdown not enabled`);
         }
@@ -534,7 +616,22 @@ async function closeDetailView(page) {
   }
 }
 
+/** payers may be an array or a comma/newline-separated string; blank => ['Private']. De-duplicated. */
+function normalizePayers(payers) {
+  const list = (Array.isArray(payers) ? payers : String(payers || '').split(/[,\n]/))
+    .map((p) => String(p).trim())
+    .filter(Boolean);
+  const uniq = [...new Set(list.map((p) => p.toLowerCase()))].map((l) => list.find((p) => p.toLowerCase() === l));
+  return uniq.length ? uniq : ['Private'];
+}
+
+/** Item key shown/tracked per row: plain name for a single payer, "Name [Payer]" when several. */
+const glItemKey = (name, payer, payers) => (payers.length > 1 ? `${name} [${payer}]` : name);
+
 module.exports = {
+  selectPayerTab,
+  normalizePayers,
+  glItemKey,
   navigateToBillingSettings,
   findBillingItem,
   updateGLAccount,

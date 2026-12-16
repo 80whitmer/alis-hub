@@ -16,9 +16,9 @@ html {
 }
 
 body {
-  background: #f9fafb;
-  color: #374151;
-  font-family: system-ui, -apple-system, sans-serif;
+  background: #f9f9f9;
+  color: #2e2e30;
+  font-family: 'Lexend Exa', system-ui, -apple-system, sans-serif;
   margin: 0;
   padding: 0;
 }
@@ -33,27 +33,46 @@ body {
 }
 
 ::-webkit-scrollbar-track {
-  background: #f3f4f6;
+  background: #f3f3f3;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #d1d5db;
+  background: #d4d4d4;
   border-radius: 4px;
-  border: 2px solid #f3f4f6;
+  border: 2px solid #f3f3f3;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #9ca3af;
+  background: #a8a8aa;
 }
 
 /* ============================================================================
    COMPONENT LIBRARY — Pre-built patterns
    =========================================================================== */
 
-/* Cards — Clean, minimal containers with subtle shadows */
+/* Cards — Clean, minimal containers with subtle shadows. Hover state is a
+   lasting, soft yellow wash (bg/shadow) for as long as the cursor stays
+   over it, plus a slight darkening of the tile's own content so text
+   reads a bit more crisply against it, and a bold accent-orange outline
+   — Aaron asked (Sep 2026) for hover to read as more than a faint shadow
+   change, then went through several more passes: soften an animated
+   shimmer sweep that had been here, drop the shimmer entirely and shift
+   the wash to a calmer yellow, then (once individual tiles started
+   growing on hover — see StatCard's `jumpTo` prop and QuickJumpNav in
+   both dashboard files) bring the border back to a bold, unmistakably
+   orange outline so a "hovered, about to jump" tile reads clearly even
+   mid-enlarge. `border-2` (up from the base 1px) needs no layout-shift
+   guard — `* { box-sizing: border-box }` up top keeps the box the same
+   size either way. */
 @layer components {
   .card {
-    @apply bg-white border border-neutral-200 rounded-lg p-6 shadow-sm hover:shadow-md transition-shadow duration-200;
+    @apply relative bg-white border border-neutral-200 rounded-lg p-6 shadow-sm transition-all duration-300;
+  }
+
+  .card:hover {
+    @apply shadow-md border-2 border-accent-500;
+    background-color: rgba(250, 204, 21, 0.08);
+    filter: contrast(1.05) brightness(0.97);
   }
 
   .card-sm {
@@ -62,7 +81,9 @@ body {
 
   /* Buttons — Modern, accessible button styles */
   .btn {
-    @apply inline-flex items-center justify-center px-4 py-2 rounded-base font-medium transition-all duration-200 cursor-pointer;
+    @apply inline-flex items-center justify-center px-4 py-2 rounded-base font-semibold shadow-sm transition-all duration-200 cursor-pointer
+      hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 active:shadow-sm
+      disabled:shadow-none disabled:hover:translate-y-0;
   }
 
   .btn-primary {
@@ -70,7 +91,19 @@ body {
   }
 
   .btn-secondary {
-    @apply btn bg-neutral-100 text-primary-600 hover:bg-neutral-200 active:bg-neutral-300 disabled:bg-neutral-100 disabled:text-neutral-400;
+    @apply btn bg-white border border-neutral-300 text-primary-700 hover:bg-neutral-50 hover:border-neutral-400 active:bg-neutral-100 disabled:bg-neutral-100 disabled:text-neutral-400;
+  }
+
+  /* Small outlined action (replaces the old hand-rolled "border border-neutral-300 hover:bg-neutral-100" buttons) */
+  .btn-quiet {
+    @apply inline-flex items-center justify-center text-xs font-semibold px-3 py-1.5 rounded-md bg-white border border-neutral-300 text-neutral-700 shadow-sm cursor-pointer transition-all
+      hover:bg-neutral-50 hover:border-neutral-400 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 disabled:opacity-50 disabled:hover:translate-y-0 disabled:hover:shadow-sm;
+  }
+
+  /* Orange call-to-action for sweeps / refreshes / runs */
+  .btn-action {
+    @apply inline-flex items-center justify-center text-xs font-semibold text-white px-3 py-1.5 rounded-md bg-accent-500 shadow-sm cursor-pointer transition-all
+      hover:bg-accent-600 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 disabled:opacity-50 disabled:hover:translate-y-0 disabled:hover:shadow-sm;
   }
 
   .btn-accent {
@@ -252,7 +285,7 @@ body {
   }
 
   .container-wide {
-    @apply max-w-7xl mx-auto;
+    @apply max-w-[1600px] mx-auto;
   }
 }
 

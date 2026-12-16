@@ -4,6 +4,7 @@ const { v4: uuidv4 } = require('uuid');
 const { createJob, getJob, listJobs, deleteJob, cancelJob, pauseJob, resumeJob, getGLSyncDetails } = require('../db/database');
 const { loadTemplates, getTemplate } = require('../automation/templates-loader');
 const { runTemplateJob } = require('../automation/jobs');
+const { normalizePayers, glItemKey } = require('../automation/playwright/billingPage');
 
 // ═══════════════════════════════════════════════════════════════════
 // HELPERS
@@ -48,12 +49,22 @@ function enhanceLabelWithCompanyName(label, payload) {
     companyName = extractCompanyNameFromUrl(payload.companyUrl);
   }
 
+  // kpi-export supplies the company name directly, no URL to parse
+  if (!companyName && payload.companyName) {
+    companyName = payload.companyName;
+  }
+
   // Build enhanced label
   let enhancedLabel = label;
 
   // Append company name if found and not already in label
   if (companyName && !enhancedLabel.includes(companyName)) {
     enhancedLabel = `${enhancedLabel} - ${companyName}`;
+  }
+
+  // Multi-community sync-gl-accounts: take the company from the first community's URL
+  if (!companyName && Array.isArray(payload.communities) && payload.communities[0]?.billingSettingsUrl) {
+    companyName = extractCompanyNameFromUrl(payload.communities[0].billingSettingsUrl);
   }
 
   // Append community name if available (for sync-gl-accounts)
@@ -121,9 +132,62 @@ router.post('/create', (req, res) => {
     // Determine item count and extract items array (varies by template)
     let itemCount = 1;
     let itemsToTrack = [];
-    if (payload.communities) {
+    if (templateId === 'resident-move-out') {
+      // One row per resident; the job syncs them itself once it validates the payload.
+      itemCount = (payload.residents || []).length;
+      itemsToTrack = (payload.residents || []).filter((r) => r?.name);
+    } else if (templateId === 'il-incident-types') {
+      // One row per incident type; `communities` here is the shared association
+      // list (strings), not a unit of work, so don't let the generic branch count it.
+      itemCount = (payload.incidentTypes || []).length;
+      itemsToTrack = (payload.incidentTypes || []).filter((t) => t?.name);
+    } else if (templateId === 'account-gl-sync') {
+      // Unit of work is community x bucket; the job calls syncJobItems itself.
+      itemCount = 0;
+    } else if (templateId === 'alert-subscriptions') {
+      // Unit of work is person × community; the job validates the payload and
+      // calls syncJobItems itself, so don't pre-count anything here.
+      itemCount = 0;
+    } else if (templateId === 'care-item-assistance-level' || templateId === 'care-item-reporting-label') {
+      // This template's real unit of work is communities × items (one row
+      // per care item PER community), resolved inside the job itself
+      // (which may auto-discover communities from the host, so even a
+      // non-empty payload.communities here isn't the final list) — the job
+      // calls syncJobItems immediately to backfill the correct total and
+      // per-pair item names. Falling through to the communities/items
+      // branches below would both undercount (communities.length alone)
+      // and leave those wrong rows stuck at "pending" forever alongside
+      // the correct ones once syncJobItems adds them.
+      itemCount = 0;
+    } else if (templateId === 'sync-gl-accounts' && Array.isArray(payload.communities) && payload.communities.length) {
+      // Multi-community: one row per community x payer x item, keyed "Community - item[ [Payer]]".
+      const nameCount = {};
+      payload.communities.forEach((c) => { const n = c.communityName || c.name; nameCount[n] = (nameCount[n] || 0) + 1; });
+      itemsToTrack = payload.communities.flatMap((c) => {
+        const cname = c.communityName || c.name;
+        const payers = normalizePayers(c.payers ?? payload.payers);
+        return payers.flatMap((p) =>
+          (c.items || []).map((i) => {
+            const base = glItemKey(i.name, p, payers);
+            const tagged = nameCount[cname] > 1 && payers.length === 1 ? `${base} [${p}]` : base;
+            return { ...i, name: `${cname} - ${tagged}` };
+          })
+        );
+      });
+      itemCount = itemsToTrack.length;
+    } else if (payload.communities) {
       itemCount = payload.communities.length;
-      itemsToTrack = payload.communities;
+      // A community given by ID only has no name to track yet — the job
+      // handler backfills its item (via syncJobItems) once it knows the label,
+      // rather than leaving a nameless row stuck at pending.
+      itemsToTrack = payload.communities.filter((c) => c?.name);
+    } else if (templateId === 'sync-gl-accounts' && Array.isArray(payload.items)) {
+      // One row per item x payer tab (plain item name when only one payer).
+      const payers = normalizePayers(payload.payers);
+      itemsToTrack = payers.flatMap((p) =>
+        payload.items.map((i) => ({ ...i, name: glItemKey(i.name, p, payers) }))
+      );
+      itemCount = itemsToTrack.length;
     } else if (payload.items) {
       itemCount = payload.items.length;
       itemsToTrack = payload.items;
@@ -285,6 +349,30 @@ router.post('/:id/resume', (req, res) => {
     res.json({ success: true, message: 'Job resumed' });
   } catch (err) {
     console.error('[jobs POST /:id/resume] Error:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// GET /api/jobs/:id/progress — get job progress for loading bar
+router.get('/:id/progress', (req, res) => {
+  try {
+    const job = getJob(req.params.id);
+    if (!job) return res.status(404).json({ error: 'Job not found' });
+
+    const percentage = job.total > 0 ? Math.round((job.completed / job.total) * 100) : 0;
+
+    res.json({
+      jobId: req.params.id,
+      status: job.status,
+      percentage: Math.min(percentage, 100), // Cap at 100%
+      completed: job.completed || 0,
+      total: job.total || 0,
+      failed: job.failed || 0,
+      label: job.label,
+      updated_at: job.updated_at
+    });
+  } catch (err) {
+    console.error('[jobs GET /:id/progress] Error:', err);
     res.status(500).json({ error: err.message });
   }
 });

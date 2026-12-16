@@ -1,7 +1,19 @@
 import { useEffect, useState, useRef } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams, useNavigate, Link } from 'react-router-dom';
 import { formatLocalTime, formatLocalDate, formatLocalTimeOnly, getUserTimezone } from '../utils/timezone';
 import { generateGLSyncCSV, downloadCSV, generateFilename } from '../utils/csvExport';
+import BackToTopButton from '../components/BackToTopButton';
+import AcuityHistoryDownloads from '../components/AcuityHistoryDownloads';
+import EvalHistoryDownloads from '../components/EvalHistoryDownloads';
+import EvalAnswerAnalysisDownloads from '../components/EvalAnswerAnalysisDownloads';
+import ActivityCheckReport from '../components/ActivityCheckReport';
+import RetCarePointsReport from '../components/RetCarePointsReport';
+import MedCartReportSummary from '../components/MedCartReportSummary';
+import AbstCrosswalkReport from '../components/AbstCrosswalkReport';
+import AlertSubscriptionsResults from '../components/AlertSubscriptionsResults';
+import ResidentPhotosSummary from '../components/ResidentPhotosSummary';
+import MovedOutBillingSummary from '../components/MovedOutBillingSummary';
+import InfoTip, { TipP } from '../components/InfoTip';
 
 const ITEM_CONFIG = {
   pending: { icon: '○', badge: 'badge-neutral', dot: 'status-dot-pending' },
@@ -20,6 +32,7 @@ const JOB_STATUS_CONFIG = {
 
 export default function JobDetail() {
   const { id }                    = useParams();
+  const navigate                  = useNavigate();
   const [job, setJob]             = useState(null);
   const [log, setLog]             = useState([]);
   const [isCancelling, setIsCancelling] = useState(false);
@@ -27,6 +40,7 @@ export default function JobDetail() {
   const [glDetails, setGlDetails] = useState([]);
   const [showGlDetails, setShowGlDetails] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const [itemFilter, setItemFilter] = useState('all'); // 'all' | 'failed' | 'success' | 'pending'
   const logRef                    = useRef(null);
   const esRef                     = useRef(null);
 
@@ -35,11 +49,52 @@ export default function JobDetail() {
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
   }, [log]);
 
+  // Default the Item Results filter to "Failed" the moment a job finishes
+  // with any failures — a live-log ticker scrolls away, and a flat
+  // "Completed" badge next to it looks identical whether every item
+  // succeeded or a handful silently failed (confirmed live, Sep 2026:
+  // Aaron only caught Dunedin's failures because he happened to be
+  // watching the log at that exact moment). Only fires once per job (the
+  // ref-less dependency on job.status/failed means a user who manually
+  // switches back to "All" afterward keeps that choice — this only sets
+  // the initial default).
+  const didDefaultFilter = useRef(false);
+  useEffect(() => {
+    if (didDefaultFilter.current) return;
+    if (job && job.status !== 'running' && job.status !== 'queued' && (job.failed || 0) > 0) {
+      setItemFilter('failed');
+      didDefaultFilter.current = true;
+    }
+  }, [job?.status, job?.failed]);
+
   useEffect(() => {
     // Initial load
     fetch(`/api/jobs/${id}`)
       .then(r => r.json())
       .then(data => {
+        // kpi-export jobs skip straight to the QBR dashboard once done —
+        // no need to render the job detail page at all in that case.
+        if (data.type === 'kpi-export' && data.status === 'done') {
+          navigate(`/qbr/${id}`, { replace: true });
+          return;
+        }
+        if (data.type === 'wellness-scorecard' && data.status === 'done') {
+          navigate(`/wellness/${id}`, { replace: true });
+          return;
+        }
+        if (data.type === 'company-usage-audit' && data.status === 'done') {
+          navigate(`/usage-audit/${id}`, { replace: true });
+          return;
+        }
+        if (data.type === 'crm-id-audit' && data.status === 'done') {
+          navigate(`/crm-id-audit/${id}`, { replace: true });
+          return;
+        }
+        if (data.type === 'crm-id-audit-bulk' && data.status === 'done') {
+          navigate(`/crm-id-audit-bulk/${id}`, { replace: true });
+          return;
+        }
+
         setJob(data);
 
         // Load GL sync details if this is a GL sync job
@@ -53,7 +108,7 @@ export default function JobDetail() {
         }
 
         if (data.status === 'done' || data.status === 'failed') return; // no SSE needed
-        openStream();
+        openStream(data.type);
       });
 
     return () => esRef.current?.close();
@@ -127,12 +182,23 @@ export default function JobDetail() {
     }
   }
 
-  function openStream() {
+  function openStream(jobType) {
     const es = new EventSource(`/api/stream/${id}`);
     esRef.current = es;
 
     es.addEventListener('snapshot', e => {
       setJob(JSON.parse(e.data));
+    });
+
+    // kpi-export jobs start with total: 0 and an empty items list until the
+    // job auto-resolves "all communities for this account" and backfills
+    // job_items — refetch here so total/items reflect the real count
+    // instead of staying frozen at 0 for the rest of the job's SSE session.
+    es.addEventListener('job_start', () => {
+      fetch(`/api/jobs/${id}`)
+        .then(r => r.json())
+        .then(data => setJob(data))
+        .catch(err => console.error('Failed to refresh job after job_start:', err));
     });
 
     // Helper to prevent duplicate log entries (check last 5 entries for same text within ~2 seconds)
@@ -143,6 +209,11 @@ export default function JobDetail() {
         return recentDuplicate ? l : [...l, entry];
       });
     };
+
+    es.addEventListener('progress', e => {
+      const { message } = JSON.parse(e.data);
+      addUniqueLogEntry({ ts: new Date().toISOString(), text: message });
+    });
 
     es.addEventListener('item_start', e => {
       const { name } = JSON.parse(e.data);
@@ -178,12 +249,40 @@ export default function JobDetail() {
     });
 
     es.addEventListener('job_done', () => {
+      // kpi-export jobs jump straight to the QBR dashboard — no need to
+      // log completion or fetch anything else for the job detail page.
+      if (jobType === 'kpi-export') {
+        es.close();
+        navigate(`/qbr/${id}`, { replace: true });
+        return;
+      }
+      if (jobType === 'wellness-scorecard') {
+        es.close();
+        navigate(`/wellness/${id}`, { replace: true });
+        return;
+      }
+      if (jobType === 'company-usage-audit') {
+        es.close();
+        navigate(`/usage-audit/${id}`, { replace: true });
+        return;
+      }
+      if (jobType === 'crm-id-audit') {
+        es.close();
+        navigate(`/crm-id-audit/${id}`, { replace: true });
+        return;
+      }
+      if (jobType === 'crm-id-audit-bulk') {
+        es.close();
+        navigate(`/crm-id-audit-bulk/${id}`, { replace: true });
+        return;
+      }
+
       const newEntry = { ts: new Date().toISOString(), text: '══ Job complete ══' };
       addUniqueLogEntry(newEntry);
       setJob(j => ({ ...j, status: 'done' }));
 
-      // Refetch GL sync details when job completes
-      if (id) {
+      // Refetch GL sync details when job completes (GL sync jobs only)
+      if (jobType === 'sync-gl-accounts' && id) {
         fetch(`/api/jobs/${id}/gl-details`)
           .then(r => r.json())
           .then(detailsData => {
@@ -218,7 +317,21 @@ export default function JobDetail() {
 
   const pct = job.total > 0 ? Math.round(((job.completed || 0) / job.total) * 100) : 0;
   const isRunning = job.status === 'running' || job.status === 'queued' || job.status === 'paused';
-  const statusConfig = JOB_STATUS_CONFIG[job.status] || JOB_STATUS_CONFIG.queued;
+  // A job can reach status 'done' (every item was attempted, none still
+  // running) with every single item having failed — the runner always
+  // sets 'done' once its loop finishes, regardless of how many items
+  // actually succeeded (Sep 2026, Aaron: ran Create Communities, it failed
+  // at the CRM ID step, and the badge still read a flat "Completed" next
+  // to "0 of 1 completed, 1 failed, 0%" — same status text for a clean run
+  // and a total failure). Distinguish the two here rather than in the
+  // runner, since 'done' vs 'failed' already means something specific
+  // server-side (an unhandled exception vs. a normal per-item failure) —
+  // this is purely about which badge that maps to.
+  const statusConfig = (job.status === 'done' && (job.failed || 0) > 0 && (job.completed || 0) === 0)
+    ? { badge: 'badge-error', text: 'Failed' }
+    : (job.status === 'done' && (job.failed || 0) > 0)
+      ? { badge: 'badge-warning', text: 'Completed with errors' }
+      : JOB_STATUS_CONFIG[job.status] || JOB_STATUS_CONFIG.queued;
 
   return (
     <div>
@@ -240,6 +353,12 @@ export default function JobDetail() {
             <span className={`badge ${statusConfig.badge}`}>
               {statusConfig.text}
             </span>
+            {(job.status === 'running' || job.status === 'paused' || job.status === 'queued') && (
+              <InfoTip title="Controlling a job" align="right" className="" width="w-72">
+                <strong>Pause</strong> holds a running job so you can <strong>Resume</strong> it later.
+                <TipP><strong>Cancel</strong> stops the job for good and can't be undone.</TipP>
+              </InfoTip>
+            )}
 
             {/* Pause/Resume Button */}
             {(job.status === 'running' || job.status === 'paused') && (
@@ -292,9 +411,159 @@ export default function JobDetail() {
         </div>
       </div>
 
+      {/* Item Results — a persistent, filterable audit of every job item's
+          outcome (name, status, error, timing), reloadable at any time from
+          the DB rather than only visible while the ephemeral Live Log below
+          is still on screen. Generic to any job with per-item tracking. */}
+      {(job.items || []).length > 0 && (() => {
+        const items = job.items;
+        const counts = {
+          all: items.length,
+          success: items.filter((i) => i.status === 'success').length,
+          failed: items.filter((i) => i.status === 'failed').length,
+          pending: items.filter((i) => i.status === 'pending' || i.status === 'running').length,
+        };
+        const filtered = itemFilter === 'all' ? items : items.filter((i) =>
+          itemFilter === 'pending' ? (i.status === 'pending' || i.status === 'running') : i.status === itemFilter
+        );
+        const FILTERS = [
+          { key: 'all', label: `All (${counts.all})` },
+          { key: 'failed', label: `Failed (${counts.failed})` },
+          { key: 'success', label: `Success (${counts.success})` },
+          { key: 'pending', label: `Pending (${counts.pending})` },
+        ];
 
-      {/* Live Log (for in-progress sync-gl-accounts jobs) */}
-      {job.type === 'sync-gl-accounts' && isRunning && (
+        return (
+          <div className="card mt-6">
+            <div className="flex items-center justify-between mb-4 flex-wrap gap-3">
+              <h3 className="font-semibold text-primary-900">Item Results</h3>
+              <div className="flex gap-2 flex-wrap">
+                {FILTERS.filter((f) => f.key === 'all' || counts[f.key] > 0).map((f) => (
+                  <button
+                    key={f.key}
+                    onClick={() => setItemFilter(f.key)}
+                    className={`px-3 py-1 rounded text-xs font-medium transition-colors ${
+                      itemFilter === f.key
+                        ? (f.key === 'failed' ? 'bg-error text-white' : 'bg-primary-900 text-white')
+                        : 'bg-neutral-100 text-neutral-700 hover:bg-neutral-200'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="overflow-x-auto max-h-96 overflow-y-auto border border-neutral-200 rounded">
+              <table className="w-full text-sm">
+                <thead className="bg-neutral-100 sticky top-0">
+                  <tr>
+                    <th className="px-4 py-2 text-left font-semibold text-primary-900">Item</th>
+                    <th className="px-4 py-2 text-left font-semibold text-primary-900">Status</th>
+                    <th className="px-4 py-2 text-left font-semibold text-primary-900">Detail</th>
+                    <th className="px-4 py-2 text-left font-semibold text-primary-900">Finished</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filtered.length === 0 ? (
+                    <tr><td colSpan="4" className="text-center text-neutral-500 py-6">No items match this filter.</td></tr>
+                  ) : (
+                    filtered.map((item) => {
+                      const cfg = ITEM_CONFIG[item.status] || ITEM_CONFIG.pending;
+                      return (
+                        <tr key={item.id || item.name} className={`border-t border-neutral-200 ${item.status === 'failed' ? 'bg-red-50' : ''}`}>
+                          <td className="px-4 py-2 text-neutral-700">{item.name}</td>
+                          <td className="px-4 py-2">
+                            <span className={`badge ${cfg.badge}`}>{cfg.icon} {item.status}</span>
+                          </td>
+                          <td className="px-4 py-2 text-neutral-600 text-xs">{item.error || item.detail || '—'}</td>
+                          <td className="px-4 py-2 text-neutral-600 text-xs">
+                            {item.finished_at ? formatLocalTimeOnly(item.finished_at) : '—'}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        );
+      })()}
+
+      {job.type === 'resident-acuity-history' && job.status === 'done' && (
+        <div className="card mt-6">
+          <h3 className="font-semibold text-primary-900 mb-4">Acuity Reports</h3>
+          <AcuityHistoryDownloads jobId={job.id} />
+        </div>
+      )}
+
+      {job.type === 'activity-check' && job.status === 'done' && (
+        <div className="card mt-6">
+          <h3 className="font-semibold text-primary-900 mb-4">Activity Check</h3>
+          <ActivityCheckReport jobId={job.id} />
+        </div>
+      )}
+
+      {job.type === 'resident-evaluation-history' && job.status === 'done' && (
+        <div className="card mt-6">
+          <h3 className="font-semibold text-primary-900 mb-4">Evaluation History Report</h3>
+          <EvalHistoryDownloads jobId={job.id} />
+        </div>
+      )}
+
+      {job.type === 'evaluation-answer-analysis' && job.status === 'done' && (
+        <div className="card mt-6">
+          <h3 className="font-semibold text-primary-900 mb-4">Evaluation Answer Analysis</h3>
+          <EvalAnswerAnalysisDownloads jobId={job.id} />
+        </div>
+      )}
+
+      {job.type === 'ret-care-points' && (
+        <div className="card mt-6">
+          <h3 className="font-semibold text-primary-900 mb-4">Care Points Update Report</h3>
+          <RetCarePointsReport job={job} />
+        </div>
+      )}
+
+      {job.type === 'med-cart-report' && job.status === 'done' && (
+        <div className="card mt-6">
+          <h3 className="font-semibold text-primary-900 mb-4">Med Cart Report</h3>
+          <MedCartReportSummary jobId={job.id} />
+        </div>
+      )}
+
+      {job.type === 'alert-subscriptions' && job.status !== 'queued' && (
+        <div className="card mt-6">
+          <h3 className="font-semibold text-primary-900 mb-4">Alert Subscription Results</h3>
+          <AlertSubscriptionsResults job={job} />
+        </div>
+      )}
+
+      {job.type === 'abst-crosswalk' && job.status === 'done' && (
+        <div className="card mt-6">
+          <h3 className="font-semibold text-primary-900 mb-4">Oregon ABST Crosswalk</h3>
+          <AbstCrosswalkReport jobId={job.id} />
+        </div>
+      )}
+
+      {job.type === 'resident-photos' && job.status === 'done' && (
+        <div className="card mt-6">
+          <h3 className="font-semibold text-primary-900 mb-4">Resident Photos</h3>
+          <ResidentPhotosSummary jobId={job.id} />
+        </div>
+      )}
+
+      {job.type === 'moved-out-billing' && job.status === 'done' && (
+        <div className="card mt-6">
+          <h3 className="font-semibold text-primary-900 mb-4">Moved-Out Billing Review</h3>
+          <MovedOutBillingSummary jobId={job.id} />
+        </div>
+      )}
+
+      {/* Live Log (for any in-progress job — surfaces item start/done/fail
+          and free-text progress messages from the job handler) */}
+      {isRunning && (
         <div className="card mt-6">
           <h3 className="font-semibold text-primary-900 mb-4">Live Log</h3>
           <div
@@ -379,6 +648,7 @@ export default function JobDetail() {
           )}
         </div>
       )}
+      <BackToTopButton />
     </div>
   );
 }

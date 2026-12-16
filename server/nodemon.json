@@ -1,0 +1,8 @@
+{
+  "ignore": [
+    "automation/kpi-cache/*",
+    "automation/acuity-reports/**",
+    "db/*.sqlite",
+    "auth/**"
+  ]
+}

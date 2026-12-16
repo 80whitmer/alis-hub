@@ -80,9 +80,79 @@
       }
     },
     {
+      "id": "sync-resident-settings",
+      "name": "Sync ALIS Settings",
+      "description": "Copy settings (checkboxes, dropdowns, and compliance-item properties) from one ALIS Settings page to one or more others — Resident, Care, Medication, Billing, CRM/Prospect, and more (see settingsDestinations.js for the full list and which ones are confirmed ready). Either pick a Category + Company Host + community ID(s), or paste full Settings URLs directly for anything not in the category list yet.",
+      "category": "settings",
+      "icon": "⚙️",
+      "timeout": 3600000,
+      "inputSchema": {
+        "type": "object",
+        "title": "Sync ALIS Settings",
+        "properties": {
+          "sourceName": {
+            "type": "string",
+            "title": "Source Name",
+            "description": "Display name of the community (or account) to copy settings FROM",
+            "examples": ["Meadow Brook"]
+          },
+          "category": {
+            "type": "string",
+            "title": "Settings Category (optional)",
+            "description": "One of: resident, care, medication, billing, crmProspect, staff, company, community, connect, evaluations, drugDatabase, billingCenter, residencyAgreement, intacctGl, notifications, calendar, alisHq — see settingsDestinations.js for what each covers and its readiness. Leave blank and paste full URLs below instead if you need a page not yet in this list.",
+            "examples": ["resident"]
+          },
+          "companyHost": {
+            "type": "string",
+            "title": "ALIS Company Host (subdomain, required if using Category)",
+            "examples": ["imagineseniorliving"]
+          },
+          "sourceCommunityId": {
+            "type": "string",
+            "title": "Source ALIS Community ID (if using Category, and the category is per-community)",
+            "examples": ["847"]
+          },
+          "sourceUrl": {
+            "type": "string",
+            "title": "Source Settings URL (optional — overrides Category/Host/Community ID above)",
+            "description": "Full URL of the settings page to copy from. Only needed if Category doesn't cover this page yet.",
+            "examples": ["https://medtelligent.alisonline.com/Settings/Resident/847"]
+          },
+          "targets": {
+            "type": "array",
+            "title": "Target Communities",
+            "description": "Communities to apply the settings TO — fill communityId to use the Category above, or url directly to override.",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "title": "Community Name",
+                  "examples": ["Sunrise Gardens"]
+                },
+                "communityId": {
+                  "type": "string",
+                  "title": "ALIS Community ID (if using Category)",
+                  "examples": ["902"]
+                },
+                "url": {
+                  "type": "string",
+                  "title": "Settings URL (optional — overrides communityId above)",
+                  "examples": ["https://medtelligent.alisonline.com/Settings/Resident/902"]
+                }
+              },
+              "required": ["name"]
+            }
+          }
+        },
+        "required": ["sourceName", "targets"]
+      }
+    },
+    {
       "id": "sync-gl-accounts",
       "name": "Sync GL Accounts",
-      "description": "Synchronize GL accounts and discount accounts for ownership transitions and account restructuring",
+      "description": "Synchronize GL accounts and discount accounts for ownership transitions and account restructuring. Supports one community, or many via the communities[] array (template download/upload on the New Job form).",
       "category": "billing",
       "icon": "💰",
       "timeout": 1800000,
@@ -110,6 +180,14 @@
             "pattern": "^\\d{2}/\\d{2}/\\d{4}$",
             "examples": ["05/01/2026"]
           },
+          "payers": { "type": "string", "title": "Payer Types", "description": "Comma-separated payer tabs (default Private)" },
+          "concurrency": { "type": "integer", "title": "Communities at once", "description": "Multi-community runs: how many communities sync in parallel (1-4, default 3).", "minimum": 1, "maximum": 4 },
+          "communities": {
+            "type": "array",
+            "title": "Communities (multi-community mode)",
+            "description": "Optional. When present, replaces communityName/billingSettingsUrl/items: each community has its own URL, optional payers and items. Sync Date applies to all.",
+            "items": { "type": "object", "required": ["communityName", "billingSettingsUrl", "items"] }
+          },
           "items": {
             "type": "array",
             "title": "Billing Items",
@@ -132,6 +210,10 @@
                   "type": "string",
                   "title": "New GL Account",
                   "examples": ["400-10"]
+                },
+                "gl_old_exact": {
+                  "type": "boolean",
+                  "title": "Old GL is a named account (exact match, no Unspecified fallback)"
                 },
                 "disc1_old": {
                   "type": "string",
@@ -158,7 +240,1376 @@
             }
           }
         },
-        "required": ["communityName", "billingSettingsUrl", "syncDate", "items"]
+        "required": ["syncDate"]
+      }
+    },
+    {
+      "id": "account-gl-sync",
+      "name": "Sync Account GL Buckets",
+      "description": "Historically syncs account-level GL buckets (Primary Deposit, Undeposited Funds, AR, Refund, ...) per community and payer via Billing Settings > Accounts > Sync Historical GL Records. Dry run is ON by default (fills the form and screenshots, never clicks Migrate). The ALIS account setting must already equal the new code, only listed old codes are migrated, and any other code in the history is reported but left alone. Migrations are final - validate one community first.",
+      "category": "billing",
+      "icon": "💰",
+      "timeout": 3600000,
+      "scriptPath": "./accountGlSyncJob.js",
+      "inputSchema": {
+        "type": "object",
+        "title": "Sync Account GL Buckets",
+        "properties": {
+          "companyHost": { "type": "string", "title": "ALIS Company Host", "examples": ["viva"] },
+          "syncDate": { "type": "string", "title": "Sync Date (As Of)", "pattern": "^\\d{2}/\\d{2}/\\d{4}$", "examples": ["11/01/2026"] },
+          "dryRun": { "type": "boolean", "title": "Dry run (do not click Migrate)", "default": true },
+          "defaultOldCodes": {
+            "type": "object",
+            "title": "Old codes allowed to be migrated, per bucket",
+            "examples": [{ "Primary Deposit": ["109500"], "Undeposited Funds": ["121003", "109500"] }]
+          },
+          "communities": {
+            "type": "array",
+            "title": "Communities",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string", "title": "Community Name" },
+                "communityId": { "type": "string", "title": "Community ID (optional, looked up by name if blank)" },
+                "payer": { "type": "string", "title": "Payer tab (default Private)" },
+                "buckets": {
+                  "type": "array",
+                  "title": "Buckets",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "bucket": { "type": "string", "title": "Bucket", "examples": ["Primary Deposit"] },
+                      "gl_new": { "type": "string", "title": "New GL (must equal ALIS setting)" },
+                      "oldCodes": { "type": "array", "title": "Old codes (overrides default)", "items": { "type": "string" } }
+                    },
+                    "required": ["bucket", "gl_new"]
+                  }
+                }
+              },
+              "required": ["name", "buckets"]
+            }
+          }
+        },
+        "required": ["companyHost", "syncDate", "communities"]
+      }
+    },
+    {
+      "id": "kpi-export",
+      "name": "KPI Export / QBR Pipeline",
+      "description": "Pull KPI data from the ALIS export API, benchmark against ALIS 500, pull HubSpot ticket history, and generate QBR discussion-point flags",
+      "category": "reporting",
+      "icon": "📊",
+      "timeout": 1800000,
+      "scriptPath": "./kpiExport.js",
+      "inputSchema": {
+        "type": "object",
+        "title": "KPI Export / QBR Pipeline",
+        "properties": {
+          "companyName": {
+            "type": "string",
+            "title": "Company / Account Name",
+            "examples": ["Viva Senior Living"]
+          },
+          "companyHost": {
+            "type": "string",
+            "title": "ALIS Company Host (subdomain)",
+            "description": "The subdomain root of this company's ALIS admin URL (e.g. \"viva\" for viva.alisonline.com) — used to build the export API auth username. If this account spans more than one ALIS host (e.g. after a portfolio merge), comma-separate them (e.g. \"viva, viva-secondary\") — data from every host is pulled and combined into one QBR.",
+            "examples": ["viva", "viva, viva-secondary"]
+          },
+          "communities": {
+            "type": "array",
+            "title": "Communities (optional)",
+            "description": "Leave empty to automatically pull every community from every configured host, excluding any with \"Training\" in the name",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "title": "Community Name",
+                  "examples": ["Steadman Hill"]
+                },
+                "communityId": {
+                  "type": "string",
+                  "title": "ALIS Community ID",
+                  "examples": ["1069"]
+                },
+                "host": {
+                  "type": "string",
+                  "title": "ALIS Host (optional)",
+                  "description": "Only needed for a multi-host account — which of the comma-separated Company Hosts above this community belongs to. Defaults to the first host if omitted.",
+                  "examples": ["viva-secondary"]
+                }
+              },
+              "required": ["name", "communityId"]
+            }
+          },
+          "periodStart": {
+            "type": "string",
+            "title": "Period Start (YYYY-MM-DD)",
+            "examples": ["2026-04-01"]
+          },
+          "periodEnd": {
+            "type": "string",
+            "title": "Period End (YYYY-MM-DD)",
+            "examples": ["2026-06-30"]
+          },
+          "hubspotCompanyId": {
+            "type": "string",
+            "title": "HubSpot Company ID (optional)",
+            "description": "Links this KPI pull to the account's HubSpot ticket history for Support Review / Enhancement Requests",
+            "examples": ["770"]
+          }
+        },
+        "required": ["companyName", "companyHost", "periodStart", "periodEnd"]
+      }
+    },
+    {
+      "id": "wellness-scorecard",
+      "name": "Weekly Wellness Scorecard",
+      "description": "Pull clinical-risk indicators (falls, elopement, behavioral incidents, med exceptions, overdue evaluations, staff compliance) for the past week, broken out by AL/MC and community, with trend vs. prior week and ALIS 500 benchmark comparison where published",
+      "category": "reporting",
+      "icon": "🩺",
+      "timeout": 900000,
+      "scriptPath": "./wellnessExport.js",
+      "inputSchema": {
+        "type": "object",
+        "title": "Weekly Wellness Scorecard",
+        "properties": {
+          "companyName": {
+            "type": "string",
+            "title": "Company / Account Name",
+            "examples": ["Imagine Senior Living"]
+          },
+          "companyHost": {
+            "type": "string",
+            "title": "ALIS Company Host (subdomain)",
+            "description": "The subdomain root of this company's ALIS admin URL (e.g. \"imagineseniorliving\" for imagineseniorliving.alisonline.com). Comma-separate multiple hosts for a multi-host account.",
+            "examples": ["imagineseniorliving"]
+          },
+          "communities": {
+            "type": "array",
+            "title": "Communities (optional)",
+            "description": "Leave empty to automatically pull every community from every configured host, excluding any with \"Training\" in the name",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "title": "Community Name",
+                  "examples": ["The Gardens at Shadow Hills"]
+                },
+                "communityId": { "type": "string", "title": "ALIS Community ID", "examples": ["952"] },
+                "host": {
+                  "type": "string",
+                  "title": "ALIS Host (optional)",
+                  "description": "Only needed for a multi-host account — defaults to the first host if omitted.",
+                  "examples": ["imagineseniorliving"]
+                }
+              },
+              "required": ["name", "communityId"]
+            }
+          },
+          "weekEnding": {
+            "type": "string",
+            "title": "Week Ending (YYYY-MM-DD)",
+            "description": "The last day of the 7-day window this report covers (e.g. the most recent Sunday)",
+            "examples": ["2026-08-30"]
+          },
+          "hubspotCompanyId": {
+            "type": "string",
+            "title": "HubSpot Company ID (optional)",
+            "examples": ["28652046383"]
+          }
+        },
+        "required": ["companyName", "companyHost", "weekEnding"]
+      }
+    },
+    {
+      "id": "community-revenue-snapshot",
+      "name": "Community Revenue & Occupancy Snapshot",
+      "description": "Monthly per-community Charges/Credits/Discounts/Net Revenue, Unit Capacity (estimated from ALIS floor plan — Viva's own report sources this from a manually-maintained file ALIS has no API access to, so treat it as directional, not exact), Move-Ins/Move-Outs, Occupancy Unit Days, Census, and PPD (both bases) — stored as history so the Team AM Dashboard can show month-over-month variance, same report shape Viva's finance team was hand-building every month",
+      "category": "reporting",
+      "icon": "📈",
+      "timeout": 900000,
+      "scriptPath": "./communityRevenueSnapshot.js",
+      "inputSchema": {
+        "type": "object",
+        "title": "Community Revenue & Occupancy Snapshot",
+        "properties": {
+          "companyName": {
+            "type": "string",
+            "title": "Company / Account Name",
+            "examples": ["Viva Senior Living"]
+          },
+          "companyHost": {
+            "type": "string",
+            "title": "ALIS Company Host (subdomain)",
+            "description": "The subdomain root of this company's ALIS admin URL. Comma-separate multiple hosts for a multi-host account.",
+            "examples": ["vivaseniorliving"]
+          },
+          "communities": {
+            "type": "array",
+            "title": "Communities (optional)",
+            "description": "Leave empty to automatically pull every community from every configured host, excluding any with \"Training\" in the name",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string", "title": "Community Name", "examples": ["Park Terrace at Radisson"] },
+                "communityId": { "type": "string", "title": "ALIS Community ID", "examples": ["952"] },
+                "host": { "type": "string", "title": "ALIS Host (optional)", "description": "Only needed for a multi-host account — defaults to the first host if omitted." }
+              },
+              "required": ["name", "communityId"]
+            }
+          },
+          "month": {
+            "type": "string",
+            "title": "Month (YYYY-MM)",
+            "description": "The calendar month this snapshot covers — should normally be the most recently closed month",
+            "examples": ["2026-08"]
+          }
+        },
+        "required": ["companyName", "companyHost", "month"]
+      }
+    },
+    {
+      "id": "company-usage-audit",
+      "name": "Company/Community ALIS Usage Audit",
+      "description": "For a company (and optionally its communities), compare what was Contracted (HubSpot deal line items), what's Enabled (ALIS Entitlements page), and what's actually Used (ALIS export API activity) feature-by-feature — a visual RAG grid replacing the old manually-maintained roadmap spreadsheet",
+      "category": "reporting",
+      "icon": "🔍",
+      "timeout": 900000,
+      "scriptPath": "./usageAudit.js",
+      "inputSchema": {
+        "type": "object",
+        "title": "Company/Community ALIS Usage Audit",
+        "properties": {
+          "companyName": {
+            "type": "string",
+            "title": "Company / Account Name",
+            "examples": ["Imagine Senior Living"]
+          },
+          "companyHost": {
+            "type": "string",
+            "title": "ALIS Company Host(s) (subdomain)",
+            "description": "The subdomain root of this company's ALIS admin URL (e.g. \"imagineseniorliving\" for imagineseniorliving.alisonline.com). Comma-separate multiple hosts if this company has communities split across more than one ALIS account/URL — communities from every host are compared side by side in one grid.",
+            "examples": ["imagineseniorliving"]
+          },
+          "alisAdminCompanyIds": {
+            "type": "string",
+            "title": "ALIS Admin Company ID(s) (optional)",
+            "description": "The numeric company ID from admin.alisonline.com/Customers/EntitlementSets/EditCompany/{id} for each host above, in the SAME ORDER as ALIS Company Host(s) — e.g. \"353\" or \"353,412\" for two hosts. Leave a position blank (\"353,\") to skip the Entitlements scrape for that host. Leave the whole field empty to skip Enabled entirely.",
+            "examples": ["353"]
+          },
+          "hubspotCompanyId": {
+            "type": "string",
+            "title": "HubSpot Company ID (optional)",
+            "description": "Leave empty to skip the Contracted column entirely.",
+            "examples": ["28652046383"]
+          },
+          "communities": {
+            "type": "array",
+            "title": "Communities (optional)",
+            "description": "Leave empty to automatically pull every non-training, non-canceled community from every configured host",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string", "title": "Community Name", "examples": ["The Gardens at Lake Wellington Assisted Living"] },
+                "communityId": { "type": "string", "title": "ALIS Community ID", "examples": ["952"] },
+                "host": {
+                  "type": "string",
+                  "title": "ALIS Host (optional)",
+                  "description": "Only needed for a multi-host account — defaults to the first host if omitted.",
+                  "examples": ["imagineseniorliving"]
+                }
+              },
+              "required": ["name", "communityId"]
+            }
+          },
+          "lookbackDays": {
+            "type": "number",
+            "title": "Usage Lookback Window (days)",
+            "description": "How far back to check for real activity (billing, med administration, care tracking, evaluations, staff compliance, observations) when determining whether a feature is actually Used, not just Enabled.",
+            "default": 90,
+            "examples": [90]
+          }
+        },
+        "required": ["companyName", "companyHost"]
+      }
+    },
+    {
+      "id": "crm-id-audit",
+      "name": "ALIS↔HubSpot CRM ID Audit",
+      "description": "Compares ALIS Admin's \"CRM ID\" field — company and every community (Onboarding included; only Training is skipped) — against the matching HubSpot Record ID. These two IDs are supposed to be identical (they're the core mapping key between the two systems, alongside the ALIS numeric company/community ID); this flags mismatches, blanks, and name-match misses before they cause downstream reporting errors.",
+      "category": "reporting",
+      "icon": "🔗",
+      "timeout": 300000,
+      "scriptPath": "./crmIdAudit.js",
+      "inputSchema": {
+        "type": "object",
+        "title": "ALIS↔HubSpot CRM ID Audit",
+        "properties": {
+          "companyName": {
+            "type": "string",
+            "title": "Company / Account Name",
+            "examples": ["Viva Senior Living"]
+          },
+          "alisAdminCompanyId": {
+            "type": "string",
+            "title": "ALIS Admin Company ID",
+            "description": "The numeric company ID from admin.alisonline.com/Customers/Companies/{id}.",
+            "examples": ["383"]
+          },
+          "hubspotCompanyId": {
+            "type": "string",
+            "title": "HubSpot Company ID (optional)",
+            "description": "Leave blank to look it up from the company_hosts mapping by company name.",
+            "examples": ["10519603819"]
+          }
+        },
+        "required": ["companyName", "alisAdminCompanyId"]
+      }
+    },
+    {
+      "id": "crm-id-audit-bulk",
+      "name": "ALIS↔HubSpot CRM ID Audit (Portfolio-Wide)",
+      "description": "Runs the CRM ID Audit across every active Home Office company in HubSpot (Client - Home Office lifecycle stage, Leads/Canceled excluded) — company CRM ID + every community's CRM ID (Onboarding included, only Training skipped) — and produces one downloadable Excel workbook with the full portfolio's findings. No inputs needed; this is a single big run.",
+      "category": "reporting",
+      "icon": "🌐",
+      "timeout": 10800000,
+      "scriptPath": "./crmIdAuditBulk.js",
+      "inputSchema": {
+        "type": "object",
+        "title": "ALIS↔HubSpot CRM ID Audit (Portfolio-Wide)",
+        "properties": {},
+        "required": []
+      }
+    },
+    {
+      "id": "audit-history",
+      "name": "ALIS Audit History",
+      "description": "Pull ALIS's own Audit History log (who changed what, when) across a company, one or more communities, and/or one or more residents — unified into one filterable, timestamp-sorted feed instead of visiting each ALIS page by hand. Filters mirror ALIS's own (date range, Updated By, Type, Notes search).",
+      "category": "reporting",
+      "icon": "🕵",
+      "timeout": 600000,
+      "scriptPath": "./auditHistoryJob.js",
+      "inputSchema": {
+        "type": "object",
+        "title": "ALIS Audit History",
+        "properties": {
+          "companyName": {
+            "type": "string",
+            "title": "Company / Account Name",
+            "examples": ["Imagine Senior Living"]
+          },
+          "companyHost": {
+            "type": "string",
+            "title": "ALIS Company Host (subdomain)",
+            "description": "The subdomain root of this company's ALIS URL (e.g. \"imagineseniorliving\" for imagineseniorliving.alisonline.com). One host per run — Audit History is pulled directly from that ALIS instance's own pages, not the export API.",
+            "examples": ["imagineseniorliving"]
+          },
+          "includeCompany": {
+            "type": "boolean",
+            "title": "Include company-wide Audit History",
+            "description": "Pulls the Communities > Company tab's own Audit History (role/settings changes, company-level activity)."
+          },
+          "communities": {
+            "type": "array",
+            "title": "Communities (optional)",
+            "description": "Each community's own Audit History (deposits, contacts, closed periods, etc.).",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string", "title": "Community Name", "examples": ["The Gardens at Lake Wellington Assisted Living"] },
+                "communityId": { "type": "string", "title": "ALIS Community ID", "examples": ["1188"] }
+              },
+              "required": ["communityId"]
+            }
+          },
+          "residents": {
+            "type": "array",
+            "title": "Residents (optional)",
+            "description": "Each resident's own Audit History (incidents, observations, billing/invoice activity, leaves, etc.) — this is the level to target for \"triangulate what happened to this specific resident.\"",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string", "title": "Resident Name", "examples": ["Albin, Vaunciel"] },
+                "residentId": { "type": "string", "title": "ALIS Resident ID", "examples": ["394656"] }
+              },
+              "required": ["residentId"]
+            }
+          },
+          "startDate": {
+            "type": "string",
+            "title": "Start Date (MM/DD/YYYY, optional)",
+            "description": "Same date-range filter as ALIS's own Audit History widget. Leave both dates empty to pull unfiltered (capped at 500 rows per target as a safety limit).",
+            "examples": ["09/01/2026"]
+          },
+          "endDate": {
+            "type": "string",
+            "title": "End Date (MM/DD/YYYY, optional)",
+            "examples": ["09/06/2026"]
+          },
+          "staffId": {
+            "type": "string",
+            "title": "Updated By — ALIS Staff ID (optional)",
+            "description": "The numeric staffId from ALIS's own \"Updated By\" dropdown for this account — not yet looked up automatically, check the account's Audit History page directly for the right ID.",
+            "examples": ["394738"]
+          },
+          "category": {
+            "type": "string",
+            "title": "Type / Category (optional)",
+            "description": "Matches ALIS's own \"Type\" dropdown values exactly (e.g. \"Compliance\", \"Care\", \"Deposits\", \"Profile\", \"Settings\") — case-sensitive, must match one of that account's real options.",
+            "examples": ["Compliance"]
+          },
+          "notes": {
+            "type": "string",
+            "title": "Notes search (optional)",
+            "description": "Free-text search within the audit note itself — same as ALIS's own \"Notes\" filter field."
+          }
+        },
+        "required": ["companyName", "companyHost"]
+      }
+    },
+    {
+      "id": "resident-acuity-history",
+      "name": "Resident Acuity History",
+      "description": "Per-resident, per-month care level, care points, and care level fee for one or more communities, exported to Excel (Summary, Monthly Detail, Level/Fee by Month grids, Evaluation Log, Level Fee Schedule, Methodology Notes). For accounts that bill in ALIS, also compares invoiced care charges to the care level fee (care fee variance).",
+      "category": "reporting",
+      "icon": "📋",
+      "timeout": 900000,
+      "scriptPath": "./acuityHistoryJob.js",
+      "inputSchema": {
+        "type": "object",
+        "title": "Resident Acuity History",
+        "properties": {
+          "companyName": {
+            "type": "string",
+            "title": "Company / Account Name",
+            "examples": ["Leisure Care LLC"]
+          },
+          "companyHost": {
+            "type": "string",
+            "title": "ALIS Company Host (subdomain)",
+            "description": "The subdomain root of this company's ALIS URL (e.g. \"leisurecare\" for leisurecare.alisonline.com).",
+            "examples": ["leisurecare"]
+          },
+          "communities": {
+            "type": "array",
+            "title": "Communities",
+            "description": "Leave empty to run every community on the host (excluding Training and canceled/suspended). One Excel file per community. Give the ALIS Community ID, or just the community name (exact or a unique partial match) and the ID is looked up for you.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string", "title": "Community Name", "examples": ["Empress Senior Living"] },
+                "communityId": { "type": "string", "title": "ALIS Community ID", "examples": ["472"] }
+              }
+            }
+          },
+          "months": {
+            "type": "number",
+            "title": "Number of Months",
+            "description": "How many calendar months to cover, ending with the End Month (the current month is included through today).",
+            "default": 12,
+            "examples": [12]
+          },
+          "endMonth": {
+            "type": "string",
+            "title": "End Month (YYYY-MM)",
+            "description": "Defaults to the current month. Not needed if you want the report to run through today.",
+            "examples": ["2026-09"]
+          },
+          "careItemNames": {
+            "type": "string",
+            "title": "Care Billing Items (optional)",
+            "description": "Only used if the account bills in ALIS. Exact billing item names to count as care charges, comma separated. Leave blank to count any item with \"care\" in its name. Each workbook's Billing Items tab lists every item invoiced and whether it was counted, so run once blank and adjust from there.",
+            "examples": ["AL - Care Plan Fees, Harbor - Care Plan Fees"]
+          }
+        },
+        "required": ["companyName", "companyHost"]
+      }
+    },
+    {
+      "id": "resident-evaluation-history",
+      "name": "Resident Evaluation History",
+      "description": "One-time pull of every resident evaluation (completed or draft) from a start date through today — not just each resident's most recent one. One row per evaluation with resident, community, product type, evaluation date, reason and care points, plus a points-change-vs-prior column, exported to a single Excel file. Whole account by default, or limit to specific communities. Draft evaluations have no care points (ALIS only scores completed evaluations).",
+      "category": "reporting",
+      "icon": "📈",
+      "timeout": 600000,
+      "scriptPath": "./evalHistoryJob.js",
+      "inputSchema": {
+        "type": "object",
+        "title": "Resident Evaluation History",
+        "properties": {
+          "companyName": {
+            "type": "string",
+            "title": "Company / Account Name",
+            "examples": ["Leisure Care LLC"]
+          },
+          "companyHost": {
+            "type": "string",
+            "title": "ALIS Company Host (subdomain)",
+            "description": "The subdomain root of this company's ALIS URL (e.g. \"leisurecare\" for leisurecare.alisonline.com).",
+            "examples": ["leisurecare"]
+          },
+          "startDate": {
+            "type": "string",
+            "title": "Start Date (YYYY-MM-DD)",
+            "description": "Include evaluations dated on or after this day.",
+            "default": "2026-01-01",
+            "examples": ["2026-01-01"]
+          },
+          "endDate": {
+            "type": "string",
+            "title": "End Date (optional, YYYY-MM-DD)",
+            "description": "Leave blank to run through today.",
+            "examples": ["2026-12-31"]
+          },
+          "communities": {
+            "type": "array",
+            "title": "Communities (optional)",
+            "description": "Leave empty to include every community on the host (excluding Training and canceled/suspended). Give the ALIS Community ID, or just the community name (exact or a unique partial match). A community that can't be matched stops the run rather than being silently skipped.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string", "title": "Community Name", "examples": ["Empress Senior Living"] },
+                "communityId": { "type": "string", "title": "ALIS Community ID", "examples": ["472"] }
+              }
+            }
+          }
+        },
+        "required": ["companyName", "companyHost", "startDate"]
+      }
+    },
+    {
+      "id": "evaluation-answer-analysis",
+      "name": "Evaluation Answer Analysis",
+      "description": "Finds every resident whose evaluation has a given answer to a given evaluation question, with the points that answer carried — built for scoping an over-weighted answer. Enter a corrected weight to also get points overstated, adjusted points and an estimated care level / fee impact. Whole account by default, or limit to specific communities. Evaluations with no answer detail (drafts, anything ALIS doesn't return) are listed separately so nobody is silently missed.",
+      "category": "reporting",
+      "icon": "🔎",
+      "timeout": 900000,
+      "scriptPath": "./evalAnswerAnalysisJob.js",
+      "inputSchema": {
+        "type": "object",
+        "title": "Evaluation Answer Analysis",
+        "properties": {
+          "companyName": { "type": "string", "title": "Company / Account Name", "examples": ["Leisure Care LLC"] },
+          "companyHost": {
+            "type": "string",
+            "title": "ALIS Company Host (subdomain)",
+            "description": "The subdomain root of this company's ALIS URL (e.g. \"leisurecare\" for leisurecare.alisonline.com).",
+            "examples": ["leisurecare"]
+          },
+          "question": {
+            "type": "string",
+            "title": "Evaluation Question",
+            "description": "The question's wording (or enough of it to be unique) or its ID. If it doesn't match exactly one question the job stops and lists the closest scored questions.",
+            "examples": ["Medication Management"]
+          },
+          "answers": {
+            "type": "string",
+            "title": "Answer(s) (optional)",
+            "description": "The answer wording or ID to find. Separate several with a semicolon. Leave blank to list every resident who answered the question at all (the Answer Distribution tab shows the split).",
+            "examples": ["Requires staff administration"]
+          },
+          "correctWeight": {
+            "type": "number",
+            "title": "Correct Weight (optional)",
+            "description": "What that answer should be worth in points. Turns on Points Overstated, Adjusted Points and the estimated care level / fee impact.",
+            "examples": [10]
+          },
+          "weightAsScored": {
+            "type": "number",
+            "title": "Weight As Scored (optional)",
+            "description": "What the answer was actually worth when the evaluations were scored. Only needed if the question's weight has already been fixed in ALIS (so today's weight is no longer the overweighted one). Defaults to the current weight."
+          },
+          "startDate": {
+            "type": "string",
+            "title": "Start Date (optional, YYYY-MM-DD)",
+            "description": "Only evaluations dated on or after this day. Blank = all history.",
+            "examples": ["2026-01-01"]
+          },
+          "endDate": {
+            "type": "string",
+            "title": "End Date (optional, YYYY-MM-DD)",
+            "examples": ["2026-12-31"]
+          },
+          "mostCurrentOnly": {
+            "type": "boolean",
+            "title": "Most current evaluation only",
+            "description": "Check to see only each resident's active evaluation (who is being over-charged today). Leave unchecked to see every evaluation in the range (who was over-charged, and since when)."
+          },
+          "currentResidentsOnly": {
+            "type": "boolean",
+            "title": "Current residents only",
+            "description": "Check to leave out residents who have moved out. Leave unchecked if moved-out residents may also be owed a correction."
+          },
+          "communities": {
+            "type": "array",
+            "title": "Communities (optional)",
+            "description": "Leave empty to include every community on the host (excluding Training and canceled/suspended). Give the ALIS Community ID, or just the community name (exact or a unique partial match). A community that can't be matched stops the run rather than being silently skipped.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string", "title": "Community Name", "examples": ["Empress Senior Living"] },
+                "communityId": { "type": "string", "title": "ALIS Community ID", "examples": ["472"] }
+              }
+            }
+          }
+        },
+        "required": ["companyName", "companyHost", "question"]
+      }
+    },
+    {
+      "id": "activity-check",
+      "name": "Confirm Activity Check",
+      "description": "Before cancelling a community's ALIS (e.g. the incoming operator is not continuing the system), check whether staff are still using it. Pulls staff last-login times and med-pass (eMAR) records for the chosen communities over the last N hours (default 72), plus care-task charting and resident notes as supporting signals, and returns a verdict per community: CLEAR TO CANCEL (no activity at all), REACH OUT FIRST (activity found - someone is still working in it), or REVIEW (no med passes but other activity, or data could not be read). Read-only - changes nothing in ALIS.",
+      "category": "reporting",
+      "icon": "🩺",
+      "timeout": 600000,
+      "scriptPath": "./activityCheckJob.js",
+      "inputSchema": {
+        "type": "object",
+        "title": "Confirm Activity Check",
+        "properties": {
+          "companyName": {
+            "type": "string",
+            "title": "Company / Account Name",
+            "examples": ["Leisure Care LLC"]
+          },
+          "companyHost": {
+            "type": "string",
+            "title": "ALIS Company Host (subdomain)",
+            "description": "The subdomain root of this company's ALIS URL (e.g. \"leisurecare\" for leisurecare.alisonline.com).",
+            "examples": ["leisurecare"]
+          },
+          "communities": {
+            "type": "array",
+            "title": "Communities to check",
+            "description": "Give the ALIS Community ID, or just the community name (exact or a unique partial match). A community that can't be matched stops the run rather than being silently skipped.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string", "title": "Community Name", "examples": ["Eugene"] },
+                "communityId": { "type": "string", "title": "ALIS Community ID", "examples": ["427"] }
+              }
+            }
+          },
+          "windowHours": {
+            "type": "number",
+            "title": "Look-back window (hours)",
+            "description": "How far back to look for activity. Default 72.",
+            "default": 72
+          }
+        },
+        "required": ["companyName", "companyHost", "communities"]
+      }
+    },
+    {
+      "id": "care-item-assistance-level",
+      "name": "Bulk Update Care Item Settings",
+      "description": "Sets a field on named Care Items (Settings/Care/{communityId} → Care tab, e.g. \"Ambulation - Two Staff Assistance\") across one or more communities — built for setting Assistance Level to \"Total 2x Staff\" on every item that calls out 2+ staff, but works for any Care Item on this page's edit pane that exposes an Assistance Level field. Skips items already set to the target value; flags items not found or without an Assistance Level field rather than failing the whole run. Test against a single item on one community first.",
+      "category": "settings",
+      "icon": "🦽",
+      "timeout": 3600000,
+      "inputSchema": {
+        "type": "object",
+        "title": "Bulk Update Care Item Settings",
+        "properties": {
+          "companyName": {
+            "type": "string",
+            "title": "Company / Account Name",
+            "examples": ["Leisure Care LLC"]
+          },
+          "companyHost": {
+            "type": "string",
+            "title": "ALIS Company Host(s) (subdomain)",
+            "description": "The subdomain root of this company's ALIS URL (e.g. \"leisurecare\" for leisurecare.alisonline.com). Comma-separate multiple hosts for a multi-host account.",
+            "examples": ["leisurecare"]
+          },
+          "communities": {
+            "type": "array",
+            "title": "Communities (optional)",
+            "description": "Leave empty to run every non-Training community on the host(s).",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string", "title": "Community Name", "examples": ["Ackerly at Redd's Crossing"] },
+                "communityId": { "type": "string", "title": "ALIS Community ID", "examples": ["489"] },
+                "host": { "type": "string", "title": "ALIS Host (optional)", "description": "Only needed for a multi-host account — defaults to the first host if omitted." }
+              },
+              "required": ["name", "communityId"]
+            }
+          },
+          "items": {
+            "type": "array",
+            "title": "Care Items",
+            "description": "Each item's exact Care Item name (as it appears in the Name column) and the Assistance Level option to set it to.",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string", "title": "Care Item Name", "examples": ["Ambulation - Two Staff Assistance"] },
+                "assistanceLevel": { "type": "string", "title": "Target Assistance Level", "examples": ["Total 2x Staff"] }
+              },
+              "required": ["name", "assistanceLevel"]
+            }
+          },
+          "concurrency": {
+            "type": "number",
+            "title": "Communities to process at once (optional)",
+            "description": "How many communities to update in parallel. Higher is faster but hits ALIS harder at once; default 4 is a deliberately conservative starting point, not a measured safe ceiling — raise it if a run shows no errors/timeouts at the current level.",
+            "default": 4,
+            "examples": [4]
+          }
+        },
+        "required": ["companyHost", "items"]
+      }
+    },
+    {
+      "id": "care-item-reporting-label",
+      "name": "Bulk Update Care Items — Reporting Label",
+      "description": "Sets the Reporting Label on named Care Items (Settings/Care/{communityId} → Care tab) across a chosen list of communities — built to relabel the \"Two Staff\" Care Items to \"Two Person Assist\". Communities can be given by name alone (IDs are looked up on the host). Each item can optionally carry a \"Only change if currently\" value (e.g. ABST) so items with any other label are left untouched and reported as skipped. Items already at the target are skipped; items not found or whose label option doesn't exist are flagged rather than failing the run. Test on one item in one community (e.g. Training Community) first.",
+      "category": "settings",
+      "icon": "🏷️",
+      "timeout": 3600000,
+      "inputSchema": {
+        "type": "object",
+        "title": "Bulk Update Care Items — Reporting Label",
+        "properties": {
+          "companyName": {
+            "type": "string",
+            "title": "Company / Account Name",
+            "examples": ["Leisure Care LLC"]
+          },
+          "companyHost": {
+            "type": "string",
+            "title": "ALIS Company Host(s) (subdomain)",
+            "description": "The subdomain root of this company's ALIS URL (e.g. \"leisurecare\" for leisurecare.alisonline.com). Comma-separate multiple hosts for a multi-host account.",
+            "examples": ["leisurecare"]
+          },
+          "communities": {
+            "type": "array",
+            "title": "Communities",
+            "description": "Which communities to update. A community name alone is enough — its ALIS Community ID is looked up on the host by exact name. Leave empty to run every non-Training community on the host(s).",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string", "title": "Community Name", "examples": ["Arlington Heights"] },
+                "communityId": { "type": "string", "title": "ALIS Community ID", "description": "Optional — looked up by name if blank.", "examples": ["489"] },
+                "host": { "type": "string", "title": "ALIS Host (optional)", "description": "Only needed for a multi-host account — defaults to the first host if omitted." }
+              },
+              "required": ["name"]
+            }
+          },
+          "items": {
+            "type": "array",
+            "title": "Care Items",
+            "description": "Each item's exact Care Item name (as in the Name column), the Reporting Label to set, and optionally the label it must currently have for the change to apply.",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string", "title": "Care Item Name", "examples": ["Bathing - Two Staff Assistance 3x Per Week"] },
+                "reportingLabel": { "type": "string", "title": "Target Reporting Label", "examples": ["Two Person Assist"] },
+                "fromLabel": { "type": "string", "title": "Only change if currently", "description": "Optional guard — e.g. ABST, or several separated by | such as ABST|(blank) (\"(blank)\" = no label set). If the item's current Reporting Label is anything else, it is left unchanged and reported as skipped.", "examples": ["ABST"] }
+              },
+              "required": ["name", "reportingLabel"]
+            }
+          },
+          "concurrency": {
+            "type": "number",
+            "title": "Communities to process at once (optional)",
+            "description": "How many communities to update in parallel. Default 4 is a conservative starting point, not a measured safe ceiling.",
+            "default": 4,
+            "examples": [4]
+          }
+        },
+        "required": ["companyHost", "items"]
+      }
+    },
+    {
+      "id": "il-incident-types",
+      "name": "Create IL (Independent) Incident Types",
+      "description": "Creates Independent-Living incident types on Settings/Incidents via the Create Incident Type panel: sets the name and Reporting Label, multi-selects the listed communities under Communities Using Type, attaches an existing form (default \"Independent Incident Form\") toggled to Required, and submits. One type at a time; a type whose name already exists is skipped, so re-runs are safe. ALWAYS start with Dry run ON — it fills the panel, screenshots it, and closes it without clicking Create. Payload can be loaded from server/automation/data/il-incident-types/il-incident-types-payload.json.",
+      "category": "settings",
+      "icon": "🧾",
+      "timeout": 7200000,
+      "inputSchema": {
+        "type": "object",
+        "title": "Create IL Incident Types",
+        "properties": {
+          "companyName": {
+            "type": "string",
+            "title": "Company / Account Name",
+            "examples": ["Leisure Care LLC"]
+          },
+          "companyHost": {
+            "type": "string",
+            "title": "ALIS Company Host (subdomain)",
+            "examples": ["leisurecare"]
+          },
+          "dryRun": {
+            "type": "boolean",
+            "title": "Dry run (fill panel, do not submit)",
+            "default": true
+          },
+          "formName": {
+            "type": "string",
+            "title": "Associated Form",
+            "description": "Exact name of an existing form in the Associated Forms dropdown.",
+            "default": "Independent Incident Form"
+          },
+          "formRequired": {
+            "type": "boolean",
+            "title": "Form is Required",
+            "default": true
+          },
+          "communities": {
+            "type": "array",
+            "title": "Communities (exact ALIS dropdown names)",
+            "minItems": 1,
+            "items": {
+              "type": "string"
+            }
+          },
+          "incidentTypes": {
+            "type": "array",
+            "title": "Incident Types",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "title": "Incident Type Name",
+                  "examples": [
+                    "Behaviors - Independent"
+                  ]
+                },
+                "reportingLabel": {
+                  "type": "string",
+                  "title": "Reporting Label",
+                  "examples": ["Behavioral"]
+                }
+              },
+              "required": [
+                "name",
+                "reportingLabel"
+              ]
+            }
+          }
+        },
+        "required": [
+          "companyHost",
+          "communities",
+          "incidentTypes"
+        ]
+      }
+    },
+    {
+      "id": "ret-care-points",
+      "name": "Update RET Care Points",
+      "description": "Edits the Care Pts on answer choices in a Resident Evaluation Tool, driven by a template of items and target points (default: server/automation/data/ret-care-points/ret-care-points-payload.json). Matches each answer to a template row by item name (or by current value in 'value' mode), sets the target, saves the question and re-reads it to verify. Skips answers with no/0 points, keeps the current value where the template has no target, and reports anything ambiguous or unmatched. ALIS only allows edits on a draft: if the tool is published, turn on Create draft to have the job click Edit and make one (it stops if a draft already exists). NEVER publishes. ALWAYS start with Dry run ON: it reads every domain and writes a report of what it would change.",
+      "category": "settings",
+      "icon": "🧮",
+      "timeout": 7200000,
+      "inputSchema": {
+        "type": "object",
+        "title": "Update RET Care Points",
+        "properties": {
+          "companyName": {
+            "type": "string",
+            "title": "Company / Account Name",
+            "examples": [
+              "Leisure Care LLC"
+            ]
+          },
+          "companyHost": {
+            "type": "string",
+            "title": "ALIS Company Host (subdomain)",
+            "examples": [
+              "leisurecare"
+            ]
+          },
+          "toolName": {
+            "type": "string",
+            "title": "Evaluation tool name (exact)",
+            "description": "Exact name as shown on Settings/Evaluations. Edits need a draft: a published tool is refused unless 'create draft' is on. Leave blank to use the name in the template file.",
+            "examples": [
+              "Leisure Care Assessment - 12.02.2026 - Updated Points (2)"
+            ]
+          },
+          "dryRun": {
+            "type": "boolean",
+            "title": "Dry run (read only, do not save)",
+            "default": true
+          },
+          "createDraft": {
+            "type": "boolean",
+            "title": "If the tool is published, click Edit to create a draft first",
+            "description": "Off by default. When the named tool is already published, the job clicks Edit on its row in Settings/Evaluations (ALIS creates a new draft version) and works on that draft. It stops, without forcing anything, if the tool already has a draft open. It never publishes.",
+            "default": false
+          },
+          "reportUnmatched": {
+            "type": "boolean",
+            "title": "List answers with no matching template row",
+            "description": "Turn off for a targeted run that applies only a few rows, to keep the report short.",
+            "default": true
+          },
+          "matchMode": {
+            "type": "string",
+            "title": "Match answers by",
+            "description": "name (default): find each answer's care item in the template by its Need/answer name and plug in the target value; the template's old value is only a tie-breaker. value: legacy mode — match by current points value.",
+            "enum": ["name", "value"],
+            "default": "name"
+          },
+          "templateFile": {
+            "type": "string",
+            "title": "Template file (in data/ret-care-points/)",
+            "default": "ret-care-points-payload.json"
+          },
+          "domains": {
+            "type": "array",
+            "title": "Only these domains (optional)",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "companyHost"
+        ]
+      }
+    },
+    {
+      "id": "med-cart-report",
+      "name": "Community Med Cart Report",
+      "description": "Ties ALIS's \"Default Med Cart\" field (only available via a manual export of ALIS's own Floor Plan report — the export API has no cart field) to actual medication-pass activity, broken out by med pass shift (AM/Noon/PM/HS). Flags floor-plan residents it couldn't match in ALIS, residents matched but missing a cart assignment, and ALIS residents absent from the floor plan file, rather than guessing. Requires the community's \"Default Med Cart\" column to actually be filled in on the floor plan — if it's blank for every unit, this report will come back empty.",
+      "category": "reporting",
+      "icon": "💊",
+      "timeout": 600000,
+      "scriptPath": "./medCartReportJob.js",
+      "inputSchema": {
+        "type": "object",
+        "title": "Community Med Cart Report",
+        "properties": {
+          "companyName": {
+            "type": "string",
+            "title": "Company / Account Name",
+            "examples": ["Imagine Senior Living"]
+          },
+          "companyHost": {
+            "type": "string",
+            "title": "ALIS Company Host (subdomain)",
+            "description": "The subdomain root of this company's ALIS admin URL (e.g. \"imagineseniorliving\" for imagineseniorliving.alisonline.com).",
+            "examples": ["imagineseniorliving"]
+          },
+          "communityName": {
+            "type": "string",
+            "title": "Community Name",
+            "description": "Exact name or a unique partial match — the ID is looked up for you. Give the Community ID instead if the name is ambiguous.",
+            "examples": ["Keepsake Village at Greenpoint"]
+          },
+          "communityId": {
+            "type": "string",
+            "title": "ALIS Community ID (optional)",
+            "examples": ["952"]
+          },
+          "startDate": {
+            "type": "string",
+            "title": "Start Date (YYYY-MM-DD)",
+            "description": "Start of the medication-pass activity window. ALIS caps order administration history at 3 months back.",
+            "examples": ["2026-09-25"]
+          },
+          "endDate": {
+            "type": "string",
+            "title": "End Date (YYYY-MM-DD)",
+            "examples": ["2026-10-02"]
+          },
+          "floorPlan": {
+            "type": "array",
+            "title": "Floor Plan (from ALIS's Floor Plan export)",
+            "description": "Import the .xls/.xlsx ALIS's own Floor Plan report exports (Settings → Floor Plan). Needs Unit #, Assigned To, and Default Med Cart filled in — vacant units (blank Assigned To) are ignored automatically.",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "properties": {
+                "unitNumber": { "type": "string", "title": "Unit #", "examples": ["719 A"] },
+                "assignedTo": { "type": "string", "title": "Assigned To", "examples": ["Ventrone, Connie"] },
+                "defaultMedCart": { "type": "string", "title": "Default Med Cart", "examples": ["Cart 1"] }
+              }
+            }
+          }
+        },
+        "required": ["companyName", "companyHost", "startDate", "endDate", "floorPlan"]
+      }
+    },
+    {
+      "id": "abst-crosswalk",
+      "name": "Oregon ABST Crosswalk (per resident)",
+      "description": "Read-only. For every current resident of an Oregon community, shows all 22 ODHS ABST care elements (OAR 411-054-0037(3)): the answer on the latest completed assessment, the published ABST care plan items, minutes, and a status (Staff time / Independent / Nurse task / Outside provider / Does not apply / minutes not yet configured / Not assessed). Includes a printable one-resident view, a community summary, and an Excel export. Supplements the Oregon ABST report in ALIS HQ. Contains resident PHI: stays inside the authenticated app. Needs the community's Care Settings catalog (Care Categories and Items export) because the ALIS API doesn't expose ABST labels; community 489 is built in.",
+      "category": "reporting",
+      "icon": "📋",
+      "timeout": 600000,
+      "scriptPath": "./abstCrosswalkJob.js",
+      "inputSchema": {
+        "type": "object",
+        "title": "Oregon ABST Crosswalk (per resident)",
+        "properties": {
+          "companyName": { "type": "string", "title": "Company / Account Name", "examples": ["Leisure Care"] },
+          "companyHost": {
+            "type": "string",
+            "title": "ALIS Company Host (subdomain)",
+            "description": "The subdomain root of this company's ALIS admin URL (e.g. \"leisurecare\" for leisurecare.alisonline.com).",
+            "examples": ["leisurecare"]
+          },
+          "communityId": { "type": "string", "title": "ALIS Community ID", "examples": ["489"] },
+          "retName": {
+            "type": "string",
+            "title": "RET (assessment) name (optional)",
+            "description": "Defaults to the RET named in server/config/abstCrosswalk/oregon-elements.json.",
+            "examples": ["Leisure Care Assessment - Oregon"]
+          },
+          "footnote": { "type": "string", "title": "Footnote (optional)", "description": "Printed under the header on every page. Empty by default." },
+          "careItems": {
+            "type": "array",
+            "title": "Care Items (optional, from ALIS Care Settings export)",
+            "description": "Only needed for communities without a saved catalog (489 has one). Import ALIS's \"Care Categories and Items\" export: needs Care Category, Care Item, Assessment Care Identifier, Reporting Label, Estimated Time (min).",
+            "items": {
+              "type": "object",
+              "properties": {
+                "careCategory": { "type": "string", "title": "Care Category" },
+                "careItem": { "type": "string", "title": "Care Item" },
+                "assessmentCareIdentifier": { "type": "string", "title": "Assessment Care Identifier" },
+                "reportingLabel": { "type": "string", "title": "Reporting Label" },
+                "estimatedTime": { "type": "string", "title": "Estimated Time (min)" }
+              }
+            }
+          }
+        },
+        "required": ["companyName", "companyHost", "communityId"]
+      }
+    },
+    {
+      "id": "moved-out-billing",
+      "name": "Moved-Out Residents With Open Billing",
+      "description": "Flags moved-out residents who still have billing activity in ALIS so communities can wrap it up: a recurring charge still scheduled (open-ended or past move-out), an open invoice balance, or a charge that ran past the move-out date. Runs for a whole company in one go, broken out by community and prioritized High/Medium/Low. Proxy report: ALIS's \"Resident still has billing enabled\" banner is not in the export API, so a resident with the banner but no live charges or open invoices will not appear.",
+      "category": "reporting",
+      "icon": "🧾",
+      "timeout": 300000,
+      "scriptPath": "./movedOutBillingJob.js",
+      "inputSchema": {
+        "type": "object",
+        "title": "Moved-Out Residents With Open Billing",
+        "properties": {
+          "companyName": {
+            "type": "string",
+            "title": "Company / Account Name",
+            "examples": ["Saga Senior Living"]
+          },
+          "companyHost": {
+            "type": "string",
+            "title": "ALIS Company Host (subdomain)",
+            "description": "The subdomain root of this company's ALIS admin URL (e.g. \"sagaseniorliving\" for sagaseniorliving.alisonline.com).",
+            "examples": ["sagaseniorliving"]
+          },
+          "communityName": {
+            "type": "string",
+            "title": "Community Name (optional)",
+            "description": "Leave blank for every community in the company, or give a name / unique partial match to limit the report to one.",
+            "examples": ["Terraces Kingwood"]
+          }
+        },
+        "required": ["companyName", "companyHost"]
+      }
+    },
+    {
+      "id": "resident-move-out",
+      "name": "Bulk Resident Move-Out",
+      "icon": "🚪",
+      "category": "settings",
+      "timeout": 7200000,
+      "description": "Moves out a list of residents from one community by driving ALIS's Move Out pane (profile → Move Out), for bulk move-outs the importer can't action. Sets Physical Move Out Date/Time, Reason, Destination and Financial Move Out Date, ticks all three Confirm Impact boxes, and confirms. Residents are matched by \"Last, First\" against the live Current Residents tab; unmatched or ambiguous names fail their own row without touching ALIS. Runs one resident at a time. ALWAYS start with Dry run ON for a couple of residents — it fills and verifies the form but never clicks Confirm.",
+      "inputSchema": {
+        "type": "object",
+        "title": "Bulk Resident Move-Out",
+        "properties": {
+          "companyName": {
+            "type": "string",
+            "title": "Company / Account Name",
+            "examples": [
+              "Leisure Care LLC"
+            ]
+          },
+          "companyHost": {
+            "type": "string",
+            "title": "ALIS Company Host (subdomain)",
+            "description": "e.g. \"bslc\" for bslc.alisonline.com",
+            "examples": [
+              "bslc"
+            ]
+          },
+          "communityId": {
+            "type": "string",
+            "title": "ALIS Community ID",
+            "description": "The number in /Residents/{id}?tab=Current",
+            "examples": [
+              "214"
+            ]
+          },
+          "dryRun": {
+            "type": "boolean",
+            "title": "Dry run (fill & verify, do NOT confirm)",
+            "default": true
+          },
+          "physicalMoveOutDate": {
+            "type": "string",
+            "title": "Physical Move Out Date",
+            "description": "MM/DD/YYYY",
+            "examples": [
+              "09/30/2026"
+            ]
+          },
+          "physicalMoveOutTime": {
+            "type": "string",
+            "title": "Physical Move Out Time",
+            "examples": [
+              "4:54 PM"
+            ]
+          },
+          "moveOutReason": {
+            "type": "string",
+            "title": "Move Out Reason",
+            "description": "Must match an option in ALIS",
+            "examples": [
+              "Internal Transfer- Waitlist Apartment Availability"
+            ]
+          },
+          "moveOutDestination": {
+            "type": "string",
+            "title": "Move Out Destination",
+            "examples": [
+              "Sister Community"
+            ]
+          },
+          "financialMoveOutDate": {
+            "type": "string",
+            "title": "Financial Move Out Date",
+            "description": "MM/DD/YYYY",
+            "examples": [
+              "09/30/2026"
+            ]
+          },
+          "residents": {
+            "type": "array",
+            "title": "Residents",
+            "description": "Who to move out, as \"Last, First\". Any row may override the job-level values (physicalMoveOutDate, physicalMoveOutTime, moveOutReason, moveOutDestination, financialMoveOutDate).",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "title": "Resident (Last, First)",
+                  "examples": [
+                    "Canning, Linda"
+                  ]
+                }
+              },
+              "required": [
+                "name"
+              ]
+            }
+          }
+        },
+        "required": [
+          "companyHost",
+          "communityId",
+          "residents",
+          "physicalMoveOutDate",
+          "physicalMoveOutTime",
+          "moveOutReason",
+          "moveOutDestination",
+          "financialMoveOutDate"
+        ]
+      }
+    },
+    {
+      "id": "resident-photos",
+      "name": "Resident Photo Export",
+      "icon": "📷",
+      "category": "reporting",
+      "timeout": 900000,
+      "description": "Downloads the profile photo of every resident on one community's Current Residents tab into a .zip (full-size originals named Last_First_residentId.jpg, plus a manifest.csv with name, room and status). Residents with no photo on file are listed in the manifest as no-photo rather than saved as a generic placeholder. Photos are PHI-adjacent — files stay on this machine and are only served through the job download.",
+      "inputSchema": {
+        "type": "object",
+        "title": "Resident Photo Export",
+        "properties": {
+          "companyName": {
+            "type": "string",
+            "title": "Company / Account Name",
+            "examples": [
+              "Medtelligent"
+            ]
+          },
+          "companyHost": {
+            "type": "string",
+            "title": "ALIS Company Host (subdomain)",
+            "description": "e.g. \"medtelligent\" for medtelligent.alisonline.com",
+            "examples": [
+              "medtelligent"
+            ]
+          },
+          "communityId": {
+            "type": "string",
+            "title": "ALIS Community ID",
+            "description": "The number in /Residents/{id}?tab=Current",
+            "examples": [
+              "844"
+            ]
+          },
+          "communityName": {
+            "type": "string",
+            "title": "Community Name (optional, used in the zip filename)"
+          }
+        },
+        "required": [
+          "companyName",
+          "companyHost",
+          "communityId"
+        ]
+      }
+    },
+    {
+      "id": "alert-subscriptions",
+      "name": "Staff Alert Subscriptions (Sentinel Event)",
+      "description": "Subscribes listed staff to one alert category (default \"Sentinel Event\") by Real-time Email and Real-time Text, per community, through each staff profile's Alerts tab — never security roles or category-level settings. Add-only: ticks only the target row, leaves every other category and Daily Digest as found, and keeps the profile's email/cell exactly as autofilled. If a profile has no email or no cell, that route is skipped and flagged (ALIS blocks a Text save without a cell). Already-correct communities are skipped without submitting. Staff are matched by name and the job stops on any ambiguity. ALWAYS start with Dry run ON — it fills the dialog, screenshots it, and cancels. Upload the ALIS Communities export (Region column = regional director) plus the mapping workbook (\"ALL\" rows = company admins); Training Community is excluded.",
+      "category": "settings",
+      "icon": "🔔",
+      "timeout": 14400000,
+      "inputSchema": {
+        "type": "object",
+        "title": "Staff Alert Subscriptions",
+        "properties": {
+          "companyName": {
+            "type": "string",
+            "title": "Company / Account Name",
+            "examples": ["Leisure Care LLC"]
+          },
+          "companyHost": {
+            "type": "string",
+            "title": "ALIS Company Host (subdomain)",
+            "examples": ["leisurecare"]
+          },
+          "dryRun": {
+            "type": "boolean",
+            "title": "Dry run (fill dialog, do not submit)",
+            "default": true
+          },
+          "alertLabel": {
+            "type": "string",
+            "title": "Alert category label",
+            "description": "Exact label of the category row in the Manage Alerts dialog.",
+            "default": "Sentinel Event"
+          },
+          "strictLabel": {
+            "type": "boolean",
+            "title": "Strict label (fail if the row label is not exactly the above)",
+            "default": false
+          },
+          "sendEmail": {
+            "type": "boolean",
+            "title": "Real-time Email",
+            "default": true
+          },
+          "sendText": {
+            "type": "boolean",
+            "title": "Real-time Text",
+            "default": true
+          },
+          "concurrency": {
+            "type": "number",
+            "title": "People processed at once (1-4)",
+            "description": "Staff are independent, so several run in parallel, each in its own browser. A single person's communities always run one at a time.",
+            "default": 3,
+            "minimum": 1,
+            "maximum": 4
+          },
+          "assignments": {
+            "type": "array",
+            "title": "Assignments",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "title": "Staff name (First Last)"
+                },
+                "communities": {
+                  "type": "array",
+                  "title": "Communities",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "number",
+                        "title": "ALIS community ID"
+                      },
+                      "name": {
+                        "type": "string",
+                        "title": "Community name"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "name",
+                "communities"
+              ]
+            }
+          }
+        },
+        "required": [
+          "companyHost",
+          "assignments"
+        ],
+        "examples": [
+          {
+            "companyName": "ALIS Sandbox",
+            "companyHost": "medtelligent",
+            "dryRun": true,
+            "alertLabel": "Sentinel Event",
+            "strictLabel": false,
+            "sendEmail": true,
+            "sendText": true,
+            "assignments": [
+              {
+                "name": "Vidar Mo",
+                "communities": [
+                  {
+                    "id": 847,
+                    "name": "Aaron's Assisted Living"
+                  },
+                  {
+                    "id": 1037,
+                    "name": "Aislinn's AL"
+                  },
+                  {
+                    "id": 972,
+                    "name": "Victor's Community"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
       }
     }
   ]
