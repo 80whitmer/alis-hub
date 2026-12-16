@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import InfoTip, { TipP } from './InfoTip';
 
 /**
  * Two views of /api/connections:
@@ -103,7 +104,11 @@ const statusTone = (cat) => (cat === 'done' ? 'bg-green-50 border-green-300 text
 function MeetingCard({ sweep, reload }) {
   const sources = [sweep.drive && 'Meet notes folder (Drive)', sweep.readAi && 'Read AI'].filter(Boolean);
   return (
-    <Card title="Meeting sweep" right={<SweepButton url="/api/meetings/sweep" onDone={reload} />}>
+    <Card title="Meeting sweep" right={<><InfoTip title="Meeting sweep" align="right" className="">
+      Scans your meeting notes for follow-ups and proposes tasks from them. Nothing is created until you approve it.
+      <TipP>Proposals wait on the <strong>Tasks</strong> tab under "awaiting review".</TipP>
+      <TipP>It runs on its own every 30 minutes; <strong>Sweep now</strong> forces a run.</TipP>
+    </InfoTip><SweepButton url="/api/meetings/sweep" onDone={reload} /></>}>
       <div className="flex flex-wrap gap-x-6 gap-y-2">
         <Stat label="awaiting review" value={sweep.pending} tone={sweep.pending ? 'text-primary-700' : undefined} />
         <Stat label="scanned last run" value={sweep.last?.at ? fmt(sweep.last.scanned) : '—'} />
@@ -195,7 +200,14 @@ function JiraSearch({ jira }) {
 function JiraCard({ jira, reload }) {
   const st = jira.stored;
   return (
-    <Card title="Jira sweep" right={<SweepButton url="/api/atlassian/sweep" onDone={reload} />}>
+    <Card title="Jira sweep" right={<><InfoTip title="Jira sweep" align="right" className="">
+      Pulls Jira issues and matches them to accounts by the customer's ALIS subdomain, so they show on that account's timeline.
+      <TipP>
+        Issues under <strong>no mapped subdomain</strong> can't be matched yet. Map the subdomains listed at the
+        bottom of this card to an account to bring them in.
+      </TipP>
+      <TipP>Runs automatically every hour.</TipP>
+    </InfoTip><SweepButton url="/api/atlassian/sweep" onDone={reload} /></>}>
       <div className="flex flex-wrap gap-x-6 gap-y-2">
         <Stat label="issues stored" value={fmt(st.total)} />
         <Stat label="matched to an account" value={fmt(st.mapped)} />
@@ -225,7 +237,11 @@ function JiraCard({ jira, reload }) {
 
 function GmailCard({ gmail, reload }) {
   return (
-    <Card title="Gmail sweep" right={<SweepButton url="/api/gmail/sweep" onDone={reload} />}>
+    <Card title="Gmail sweep" right={<><InfoTip title="Gmail sweep" align="right" className="">
+      Tracks email activity per account: dates, direction and counts only. Message content is not stored.
+      <TipP><strong>Waiting on me</strong> counts threads where the last message was to you and is 2 to 45 days old.</TipP>
+      <TipP>Runs automatically every hour.</TipP>
+    </InfoTip><SweepButton url="/api/gmail/sweep" onDone={reload} /></>}>
       <div className="flex flex-wrap gap-x-6 gap-y-2">
         <Stat label="threads stored" value={fmt(gmail.stored.threads)} />
         <Stat label="accounts with email" value={fmt(gmail.stored.accounts)} />
@@ -279,7 +295,16 @@ export default function ConnectionsOverview({ onManage }) {
       <div className="flex items-center gap-3">
         <div>
           <h1 className="text-xl font-semibold">Connections</h1>
-          <p className="text-sm text-neutral-500">What the sweeps are finding and how the AI layer is being used.</p>
+          <p className="text-sm text-neutral-500">
+            What the sweeps are finding and how the AI layer is being used.
+            <InfoTip title="What this page is for" width="w-80">
+              Sweeps are background jobs that read your meetings, Jira and Gmail and feed the account views and Tasks tab. Everything is read-only.
+              <TipP>
+                If a source shows as not connected, use <strong>Manage connections</strong> to sign in or reconnect it.
+                Sweeps for that source won't find anything until you do.
+              </TipP>
+            </InfoTip>
+          </p>
         </div>
         <div className="ml-auto flex items-center gap-2">
           {!!disconnected.length && <span className="text-xs text-amber-700">{disconnected.length} not connected: {disconnected.map((c) => c.key).join(', ')}</span>}

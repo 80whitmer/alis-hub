@@ -10,6 +10,7 @@ import RetCarePointsReport from '../components/RetCarePointsReport';
 import AbstCrosswalkDrawerDetail from '../components/AbstCrosswalkDrawerDetail';
 import AlertSubscriptionsResults from '../components/AlertSubscriptionsResults';
 import { groupForType } from '../utils/jobGroups';
+import InfoTip, { Code, TipP } from '../components/InfoTip';
 
 // ─── Status config ────────────────────────────────────────────────────────────
 const STATUS_CONFIG = {
@@ -923,6 +924,11 @@ export default function Dashboard() {
           </p>
           <p className="text-xs font-medium text-cool-glacier mt-1">
             Every automation job, from kickoff to done
+            <InfoTip title="Using the Job Board" width="w-72">
+              Every job started from <strong>+ New Job</strong> lands here. Open one to see its progress, results and downloads.
+              <TipP>Search by company to narrow the list, or tick several jobs to act on them together.</TipP>
+              <TipP>To run something new, use <strong>+ New Job</strong>.</TipP>
+            </InfoTip>
           </p>
         </div>
         <ToolUsageSummary jobs={jobs} templates={templates} />

@@ -3,6 +3,7 @@ import EmailWaiting from '../components/EmailWaiting';
 import TasksReport from '../components/TasksReport';
 import BackToTopButton from '../components/BackToTopButton';
 import FloatingSectionNav from '../components/FloatingSectionNav';
+import InfoTip, { Code, TipP } from '../components/InfoTip';
 
 /**
  * Tasks — fast-capture view of my HubSpot tasks. Open tasks on companies I'm
@@ -870,6 +871,11 @@ export default function Tasks() {
           <h1 className="text-2xl font-bold text-neutral-900">Tasks</h1>
           <p className="text-sm text-neutral-600 mt-1">
             Open HubSpot tasks on my accounts. Everything here saves straight to the HubSpot task — tickets still carry the project work.
+            <InfoTip title="Working in Tasks" width="w-72">
+              Edits made here are written directly to the HubSpot task, so there is no separate save-to-HubSpot step.
+              <TipP>Project-level work and history still belong on the ticket, not the task.</TipP>
+              <TipP>Use <strong>Refresh</strong> to pull the latest tasks from HubSpot.</TipP>
+            </InfoTip>
           </p>
         </div>
         <button type="button" className="text-sm font-semibold text-white px-4 py-1.5 rounded-md bg-accent-500 hover:bg-accent-600 shadow-sm hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 transition-all disabled:opacity-60 disabled:hover:translate-y-0" onClick={load} disabled={loading}>{loading ? 'Loading…' : '↻ Refresh'}</button>

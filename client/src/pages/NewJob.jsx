@@ -9,6 +9,7 @@ import CompanyLookup from '../components/CompanyLookup';
 import EvaluationDetail from './EvaluationDetail';
 import { downloadGlSyncTemplate, parseGlSyncFile } from '../utils/excel-parser';
 import { getLastCompletedQuarter, formatQuarterLabel, getMostRecentSunday } from '../utils/quarter';
+import InfoTip, { Code, TipP } from '../components/InfoTip';
 
 // Not a real job template — rendered in the same A–Z tile grid as the
 // templates (see the Job Type grid below for why). `isTool` gets the dashed border.
@@ -469,12 +470,21 @@ export default function NewJob() {
         <div className="flex items-center justify-between mb-6">
           <h2 className="text-xl font-semibold text-primary-900">Configuration</h2>
           {!isGLSync && selectedTemplate !== 'create-communities' && (
-            <button
-              onClick={() => setShowAdvanced(!showAdvanced)}
-              className="text-sm font-medium text-cool-glacier hover:underline"
-            >
-              {showAdvanced ? '← Use Form' : 'Advanced JSON →'}
-            </button>
+            <span className="flex items-center">
+              <button
+                onClick={() => setShowAdvanced(!showAdvanced)}
+                className="text-sm font-medium text-cool-glacier hover:underline"
+              >
+                {showAdvanced ? '← Use Form' : 'Advanced JSON →'}
+              </button>
+              <InfoTip title="Advanced JSON" align="right" className="ml-2">
+                Paste a full job payload instead of filling in the form. Handy for repeat runs or jobs with long inputs.
+                <TipP>
+                  Not sure what the JSON should look like? In Claude Code run <Code>/job-payload</Code>: it asks for
+                  whatever required fields are missing and builds the payload for any job type.
+                </TipP>
+              </InfoTip>
+            </span>
           )}
         </div>
 

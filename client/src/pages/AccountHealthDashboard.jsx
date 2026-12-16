@@ -41,6 +41,7 @@ import { exportUnassignedTierAccounts } from '../utils/unassignedTierExport';
 import { exportAllDeals } from '../utils/allDealsExport';
 import { exportArrAddedDeals } from '../utils/arrAddedDealsExport';
 import { exportArrPersonallyClosedDeals } from '../utils/arrPersonallyClosedExport';
+import InfoTip, { Code, TipP } from '../components/InfoTip';
 
 // 15 data columns on the Accounts table below — kept in sync with that
 // table's own <thead> by hand, used as the expanded Key Contacts row's
@@ -5775,6 +5776,14 @@ export default function AccountHealthDashboard() {
             </p>
             <p className="text-xs font-medium text-cool-glacier mt-1">
               Proactive health · portfolio financials · data you can trust
+              <InfoTip title="Account Health" width="w-80">
+                A roll-up of the HubSpot accounts you own: health, financials and data quality in one place.
+                <TipP>
+                  <strong>Search accounts</strong> jumps to the Accounts table already filtered, and the dropdown lists
+                  every other section that also has a match.
+                </TipP>
+                <TipP>Looking at the whole Home Office team instead? Use the <strong>Team AM</strong> tab.</TipP>
+              </InfoTip>
             </p>
             {refreshResult?.excludedInactiveCommunities?.length > 0 && (
               <p className="text-xs text-neutral-400 mt-1 flex items-center gap-1">

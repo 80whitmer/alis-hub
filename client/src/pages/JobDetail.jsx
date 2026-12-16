@@ -13,6 +13,7 @@ import AbstCrosswalkReport from '../components/AbstCrosswalkReport';
 import AlertSubscriptionsResults from '../components/AlertSubscriptionsResults';
 import ResidentPhotosSummary from '../components/ResidentPhotosSummary';
 import MovedOutBillingSummary from '../components/MovedOutBillingSummary';
+import InfoTip, { TipP } from '../components/InfoTip';
 
 const ITEM_CONFIG = {
   pending: { icon: '○', badge: 'badge-neutral', dot: 'status-dot-pending' },
@@ -352,6 +353,12 @@ export default function JobDetail() {
             <span className={`badge ${statusConfig.badge}`}>
               {statusConfig.text}
             </span>
+            {(job.status === 'running' || job.status === 'paused' || job.status === 'queued') && (
+              <InfoTip title="Controlling a job" align="right" className="" width="w-72">
+                <strong>Pause</strong> holds a running job so you can <strong>Resume</strong> it later.
+                <TipP><strong>Cancel</strong> stops the job for good and can't be undone.</TipP>
+              </InfoTip>
+            )}
 
             {/* Pause/Resume Button */}
             {(job.status === 'running' || job.status === 'paused') && (

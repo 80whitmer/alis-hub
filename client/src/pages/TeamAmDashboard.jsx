@@ -33,6 +33,7 @@ import { exportUnassignedTierAccounts } from '../utils/unassignedTierExport';
 import { exportTeamAmPortfolioExcel, exportTeamAmAccountsTable } from '../utils/teamAmExport';
 import { exportAllDeals } from '../utils/allDealsExport';
 import { exportArrAddedDeals } from '../utils/arrAddedDealsExport';
+import InfoTip, { Code, TipP } from '../components/InfoTip';
 
 // 15 data columns + the trailing Account Truth column, on the Accounts
 // table below — kept in sync with that table's own <thead> by hand (same
@@ -4771,6 +4772,16 @@ export default function TeamAmDashboard() {
               <div
                 style={{ position: 'fixed', top: searchDropdownPos.top, left: searchDropdownPos.left }}
                 className="z-50 w-80 bg-white border border-neutral-200 rounded-lg shadow-2xl py-1"
+              <InfoTip title="Mapped vs. occupancy data" width="w-80">
+                These two counts mean different things.
+                <TipP>
+                  <strong>Known ALIS subdomain</strong> = we have the account's ALIS address saved, so we can pull its data.
+                </TipP>
+                <TipP>
+                  <strong>Has occupancy data</strong> = that pull actually returned something. An account can be mapped
+                  and still have no occupancy data, so a gap here is not always a mapping gap.
+                </TipP>
+              </InfoTip>
               >
                 <div className="flex items-center justify-between px-3 py-1">
                   <p className="text-[10px] font-semibold uppercase tracking-wide text-neutral-400">Sections with a match</p>

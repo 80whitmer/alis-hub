@@ -1,5 +1,6 @@
 import { useState, useMemo } from 'react';
 import OdmRequests from '../components/OdmRequests';
+import InfoTip, { Code, TipP } from '../components/InfoTip';
 
 /**
  * Organic Add -> Jira ODM form helper. Paste the JSON from the "/organic-add"
@@ -202,6 +203,14 @@ export default function OrganicAdd() {
         <p className="text-sm text-neutral-600 mt-1">
           Paste the JSON from <code>/organic-add</code>, review it, then copy the values onto the ODM form.
           Nothing is sent to Jira from here — you submit the form yourself.
+          <InfoTip title="How to get the JSON">
+            Run <Code>/organic-add --json</Code> in Claude Code. It outputs raw JSON only
+            (no prose or code fences), so you can paste it straight into the box.
+            <TipP>
+              Plain <Code>/organic-add</Code> shows the field-by-field review table first;
+              then ask it for the JSON.
+            </TipP>
+          </InfoTip>
         </p>
       </div>
 
