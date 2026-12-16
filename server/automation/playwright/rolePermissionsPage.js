@@ -110,17 +110,25 @@ async function setPermissionState(page, id, want) {
   return 'changed';
 }
 
-/** Presses Save and waits for the page to leave the edit form. Throws on a validation error. */
+/**
+ * Presses Save and waits for ALIS to finish. CONFIRMED LIVE (Dec 2026): a successful save POSTs the form and
+ * ALIS redirects to the roles list, so rely on the POST response, then let the caller verify by re-opening the role.
+ */
 async function saveRole(page) {
   const save = page.locator('button[type="submit"]:has-text("Save"), input[type="submit"][value="Save"]').first();
-  await Promise.all([
-    page.waitForLoadState('networkidle'),
-    save.click(),
-  ]);
-  await page.waitForTimeout(500);
+  const posted = page.waitForResponse(
+    (r) => r.request().method() === 'POST' && /\/Customers\/Roles\/\d+\/Edit\/\d+/.test(r.url()),
+    { timeout: 45_000 },
+  );
+  await save.click();
+  const resp = await posted;
+  if (resp.status() >= 400) throw new Error(`ALIS rejected the save (HTTP ${resp.status()}).`);
+  await page.waitForLoadState('load', { timeout: 45_000 }).catch(() => {});
+  await page.waitForLoadState('networkidle', { timeout: 45_000 }).catch(() => {});
+  // CONFIRMED LIVE: a good save redirects to the roles list; staying on /Edit/ means ALIS bounced the form back.
   if (/\/Edit\/\d+/.test(page.url())) {
     const err = await page.evaluate(() => (document.querySelector('.validation-summary-errors, .alert-danger, .field-validation-error')?.innerText || '').trim());
-    throw new Error(`Save did not leave the edit page${err ? `: ${err.slice(0, 200)}` : ' (no confirmation seen).'}`);
+    throw new Error(`ALIS kept the edit page open after saving${err ? `: ${err.slice(0, 200)}` : ''}`);
   }
 }
 
