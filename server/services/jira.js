@@ -25,7 +25,7 @@ const LOOKBACK_DAYS = Number(process.env.JIRA_SWEEP_LOOKBACK_DAYS || 45);
 // Site-specific custom field ids (read from the live ODM form, Dec 2026).
 const FIELD_HOST = 'customfield_14956'; // "ALIS Company URL"
 const FIELD_REQUEST = 'customfield_14980'; // "Project Request"
-const FIELDS = ['summary', 'status', 'assignee', 'created', 'updated', 'resolutiondate', FIELD_HOST, FIELD_REQUEST];
+const FIELDS = ['summary', 'status', 'assignee', 'reporter', 'created', 'updated', 'resolutiondate', FIELD_HOST, FIELD_REQUEST];
 
 const conn = createMcpConnection({ label: 'Atlassian', url: MCP_URL, storeName: 'atlassian-oauth.json', redirectPath: '/api/atlassian/oauth/callback', redirectEnv: 'ATLASSIAN_REDIRECT_URI' });
 
@@ -90,6 +90,7 @@ function normalizeIssue(node) {
     status: f.status?.name || null,
     statusCategory: categoryOf(f.status), // new | indeterminate | done
     assignee: f.assignee?.displayName || null,
+    reporter: f.reporter?.displayName || null,
     requestType: text(customValue(f, FIELD_REQUEST)),
     host: hostFrom(text(customValue(f, FIELD_HOST))),
     createdAt: day(f.created),
@@ -130,6 +131,44 @@ async function sweep({ lookbackDays = LOOKBACK_DAYS } = {}) {
   return result;
 }
 
+// ---- "Mine" and "my clients" filters --------------------------------------------------------
+
+let meName = null;
+/** My Jira display name: JIRA_ME_NAME overrides, otherwise asked once from Atlassian (atlassianUserInfo, read-only). */
+async function myName() {
+  const forced = (process.env.JIRA_ME_NAME || '').trim();
+  if (forced) return forced;
+  if (meName) return meName;
+  if (!conn.isConnected()) return null;
+  const r = await conn.withClient((client) => conn.callJson(client, 'atlassianUserInfo', {}));
+  const b = r?.data || r || {};
+  meName = b.name || b.displayName || b.user?.name || b.account?.name || null;
+  return meName;
+}
+
+const norm = (s) => ` ${String(s || '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim()} `;
+/** "Leisure Care Home Office" -> " leisure care ". Too-short names are dropped so they can't match everything. */
+const clientKeys = (name) => {
+  const full = norm(String(name || '').replace(/home office/ig, ''));
+  // Tickets say "Agemark", HubSpot says "Agemark Senior Living": also try the name without generic trailing words.
+  const core = ` ${full.trim().replace(/( (senior|living|communities|community|group|management|health|healthcare|care services|inc|llc|co|company|the))+$/, '')} `;
+  return [...new Set([full, core])].filter((k) => k.trim().length >= 5);
+};
+
+/** Predicate: is the ticket assigned to or reported by `name`? */
+const isMine = (name) => { const me = String(name || '').trim().toLowerCase(); return (i) => !!me && (String(i.assignee || '').toLowerCase() === me || String(i.reporter || '').toLowerCase() === me); };
+
+/**
+ * Predicate: does the ticket belong to one of my accounts (`accounts` = [{ id, name }])? True when its
+ * ALIS subdomain is mapped to one of them, or the account name appears in the ticket title. Name
+ * matching is what makes this useful at all while most tickets have no mapped subdomain.
+ */
+function isMyClient(accounts) {
+  const ids = new Set(accounts.map((a) => String(a.id)));
+  const keys = accounts.flatMap((a) => clientKeys(a.name));
+  return (i) => (i.companyId && ids.has(String(i.companyId))) || (keys.length > 0 && keys.some((k) => norm(i.summary).includes(k)));
+}
+
 /** Links straight into Jira: each project's page, and a text search of the whole site. */
 const projectLinks = () => PROJECTS.map((key) => ({ key, name: PROJECT_NAMES[key] || key, url: `https://${SITE}/browse/${key}` }));
 const searchUrl = (q) => `https://${SITE}/issues/?jql=${encodeURIComponent(`text ~ "${String(q).replace(/["\\]/g, ' ').trim()}" ORDER BY updated DESC`)}`;
@@ -145,4 +184,4 @@ function startBackgroundSweep() {
   setInterval(tick, minutes * 60 * 1000).unref();
 }
 
-module.exports = { searchUrl, conn, sweep, status, startBackgroundSweep, normalizeIssue, hostFrom, searchIssues };
+module.exports = { myName, isMine, isMyClient, searchUrl, conn, sweep, status, startBackgroundSweep, normalizeIssue, hostFrom, searchIssues };

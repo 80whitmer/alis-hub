@@ -136,15 +136,25 @@ function MeetingCard({ sweep, reload }) {
   );
 }
 
+/** Whole days from submitted to now (or to resolved, for closed tickets); dates are YYYY-MM-DD. */
+function daysOpen(i) {
+  if (!i.createdAt) return '—';
+  const end = i.statusCategory === 'done' && i.resolvedAt ? new Date(i.resolvedAt) : new Date();
+  const n = Math.floor((end - new Date(i.createdAt)) / 86400000);
+  return Number.isFinite(n) ? `${Math.max(0, n)}d` : '—';
+}
+
 function JiraSearch({ jira }) {
   const [q, setQ] = useState('');
   const [project, setProject] = useState('');
   const [openOnly, setOpenOnly] = useState(true);
+  const [sort, setSort] = useState({ by: '', dir: 'desc' }); // by: '' (last updated) | 'created' | 'open'
+  const [scope, setScope] = useState(''); // '' = everyone's tickets, 'mine', 'clients'
   const [res, setRes] = useState(null);
   const [err, setErr] = useState('');
   useEffect(() => {
     const t = setTimeout(() => {
-      const qs = new URLSearchParams({ q, limit: '25', ...(project ? { project } : {}), ...(openOnly ? { open: '1' } : {}) });
+      const qs = new URLSearchParams({ q, limit: '25', ...(project ? { project } : {}), ...(scope ? { scope } : {}), ...(sort.by ? { sort: sort.by, dir: sort.dir } : {}), ...(openOnly ? { open: '1' } : {}) });
       fetch(`/api/atlassian/search?${qs}`).then(async (r) => {
         const d = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(d.error || `Request failed (${r.status})`);
@@ -152,7 +162,7 @@ function JiraSearch({ jira }) {
       }).catch((e) => setErr(e.message));
     }, 250);
     return () => clearTimeout(t);
-  }, [q, project, openOnly, jira.last?.at]);
+  }, [q, project, scope, sort, openOnly, jira.last?.at]);
   const chip = (active) => `text-xs px-2 py-0.5 rounded-full border ${active ? 'bg-primary-50 border-primary-300 text-primary-700' : 'bg-white border-neutral-300 text-neutral-600 hover:bg-neutral-100'}`;
   return (
     <div className="flex flex-col gap-2">
@@ -162,6 +172,10 @@ function JiraSearch({ jira }) {
         <label className="text-xs text-neutral-600 flex items-center gap-1"><input type="checkbox" checked={openOnly} onChange={(e) => setOpenOnly(e.target.checked)} /> open only</label>
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
+        <button type="button" className={chip(!scope)} onClick={() => setScope('')} title="Every stored ticket">Everyone</button>
+        <button type="button" className={chip(scope === 'mine')} onClick={() => setScope(scope === 'mine' ? '' : 'mine')} title="Assigned to me or reported by me">Mine</button>
+        <button type="button" className={chip(scope === 'clients')} onClick={() => setScope(scope === 'clients' ? '' : 'clients')} title="Tickets for the accounts I manage (matched by ALIS subdomain, or the client's name in the title)">My clients</button>
+        <span className="text-neutral-300 mx-1">|</span>
         <button type="button" className={chip(!project)} onClick={() => setProject('')}>All</button>
         {(jira.projectLinks || []).map((p) => (
           <span key={p.key} className="inline-flex items-center gap-1">
@@ -171,8 +185,19 @@ function JiraSearch({ jira }) {
         ))}
       </div>
       {err && <p className="text-xs text-red-700">{err}</p>}
+      {res?.note && <p className="text-xs text-amber-700">{res.note}</p>}
       {res && (
         <>
+          <div className="flex items-baseline gap-2 px-2 text-[11px] uppercase tracking-wide text-neutral-400">
+            <span>Ticket</span>
+            {[['created', 'Submitted', 'w-20 ml-auto'], ['open', 'Open', 'w-12']].map(([by, label, cls]) => (
+              <button key={by} type="button" onClick={() => setSort((s) => (s.by === by ? (s.dir === 'desc' ? { by, dir: 'asc' } : { by: '', dir: 'desc' }) : { by, dir: 'desc' }))}
+                title="Click to sort; click again to reverse, and once more to clear" className={`${cls} text-right uppercase hover:text-neutral-700 ${sort.by === by ? 'text-primary-700 font-semibold' : ''}`}>
+                {label}{sort.by === by ? (sort.dir === 'desc' ? ' ▼' : ' ▲') : ''}
+              </button>
+            ))}
+            <span className="w-40 text-right">Status</span>
+          </div>
           <ul className="divide-y divide-neutral-100 border border-neutral-100 rounded">
             {res.issues.map((i) => (
               <li key={i.key} className="flex items-baseline gap-2 px-2 py-1.5 text-sm">
@@ -182,7 +207,9 @@ function JiraSearch({ jira }) {
                 </a>
                 {i.assignee && <span className="text-xs text-neutral-400 shrink-0">{i.assignee}</span>}
                 {!i.companyId && i.host && <span className="text-xs text-amber-700 shrink-0" title="ALIS subdomain not mapped to an account">unmapped</span>}
-                <span className={`ml-auto shrink-0 text-xs px-1.5 py-0.5 rounded border ${statusTone(i.statusCategory)}`}>{i.status}</span>
+                <span className="ml-auto shrink-0 w-20 text-right text-xs text-neutral-500 tabular-nums" title="Date submitted">{i.createdAt || '—'}</span>
+                <span className="shrink-0 w-12 text-right text-xs text-neutral-500 tabular-nums" title={i.statusCategory === 'done' ? 'Days from submitted to resolved' : 'Days open so far'}>{daysOpen(i)}</span>
+                <span className="shrink-0 w-40 text-right"><span className={`inline-block text-xs px-1.5 py-0.5 rounded border ${statusTone(i.statusCategory)}`}>{i.status}</span></span>
               </li>
             ))}
             {!res.issues.length && <li className="px-2 py-2 text-sm text-neutral-500">No stored tickets match.</li>}

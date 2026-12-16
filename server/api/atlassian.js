@@ -18,11 +18,22 @@ router.post('/sweep', async (req, res) => {
 });
 
 // Search the stored issues: ?q=free text&project=CS&open=1&limit=25. Also returns a link to run the same text search in Jira.
-router.get('/search', (req, res) => {
+// &scope=mine (assignee or reporter is me) or &scope=clients (tickets for my HubSpot accounts, matched by subdomain or name in the title).
+router.get('/search', async (req, res) => {
   try {
     const q = String(req.query.q || '').trim();
-    const r = db.searchJiraIssues({ q, project: req.query.project || null, openOnly: req.query.open === '1', limit: Number(req.query.limit) || 25 });
-    res.json({ ...r, jiraUrl: q ? jira.searchUrl(q) : null });
+    const scope = req.query.scope === 'mine' || req.query.scope === 'clients' ? req.query.scope : null;
+    let filter = null; let note = null;
+    if (scope === 'mine') {
+      const me = await jira.myName().catch(() => null);
+      if (me) filter = jira.isMine(me); else note = 'Could not work out your Jira name — set JIRA_ME_NAME in server/.env, or sign in to Atlassian from this page.';
+    } else if (scope === 'clients') {
+      const accounts = db.listAccountHealthSnapshots().map((a) => ({ id: a.hubspot_company_id, name: a.company_name }));
+      if (accounts.length) filter = jira.isMyClient(accounts); else note = 'No accounts stored yet — refresh the Account Health Dashboard first so there is a list of your clients to match.';
+    }
+    // When a scope can't be applied, show nothing rather than silently showing everyone's tickets.
+    const r = note ? { total: 0, issues: [] } : db.searchJiraIssues({ q, project: req.query.project || null, openOnly: req.query.open === '1', limit: Number(req.query.limit) || 25, filter, sort: ['created', 'open'].includes(req.query.sort) ? req.query.sort : null, dir: req.query.dir });
+    res.json({ ...r, note, jiraUrl: q ? jira.searchUrl(q) : null });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
