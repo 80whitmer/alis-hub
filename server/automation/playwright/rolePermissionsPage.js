@@ -21,26 +21,40 @@ const rolesUrl = (companyId) => `${ADMIN}/Customers/Roles/${companyId}`;
 
 const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
 
-/** Every enabled role on the company's Manage Company Roles page: [{ name, roleId, editUrl, users }]. */
+/**
+ * Every enabled, editable role on the company's Manage Company Roles page: [{ name, roleId, editUrl, users }].
+ * CONFIRMED LIVE (Dec 2026): the grid paginates at 20 rows via ?grid-page=N (Leisure Care has a page 2 with two
+ * more company roles plus a "System" role whose button is "Customize" rather than "Edit" — system roles have no
+ * /Edit/ link, so they are not listed and are never touched). Pages are read until one adds no new roles.
+ */
 async function listRoles(page, companyId) {
-  await page.goto(rolesUrl(companyId), { waitUntil: 'networkidle' });
-  const rows = await page.evaluate(() => {
-    const out = [];
-    for (const tr of document.querySelectorAll('table tbody tr')) {
-      const edit = tr.querySelector('a[href*="/Edit/"]');
-      if (!edit || !tr.cells[0]) continue;
-      out.push({
-        name: tr.cells[0].innerText.replace(/\s+/g, ' ').trim(),
-        href: edit.getAttribute('href'),
-        users: (tr.cells[3]?.innerText || '').trim(),
-      });
-    }
-    return out;
-  });
-  if (!rows.length) {
+  const byHref = new Map();
+  for (let n = 1; n <= 25; n++) {
+    await page.goto(n === 1 ? rolesUrl(companyId) : `${rolesUrl(companyId)}?grid-page=${n}`, { waitUntil: 'networkidle' });
+    const rows = await page.evaluate(() => {
+      const out = [];
+      for (const tr of document.querySelectorAll('table tbody tr')) {
+        const edit = tr.querySelector('a[href*="/Edit/"]');
+        if (!edit || !tr.cells[0]) continue;
+        out.push({
+          name: tr.cells[0].innerText.replace(/\s+/g, ' ').trim(),
+          href: edit.getAttribute('href'),
+          users: (tr.cells[3]?.innerText || '').trim(),
+        });
+      }
+      return out;
+    });
+    const before = byHref.size;
+    rows.forEach((r) => byHref.set(r.href, r));
+    // A page past the last one repeats the final page or comes back empty — either way nothing new.
+    const hasMore = await page.evaluate((next) => !!document.querySelector(`.pagination a[href*="grid-page=${next}"], a[href*="grid-page=${next}"]`), n + 1);
+    if (byHref.size === before || (!hasMore && n > 1)) break;
+    if (!hasMore && n === 1) break;
+  }
+  if (!byHref.size) {
     throw new Error(`No roles found at ${rolesUrl(companyId)} — wrong company ID, or the page layout changed.`);
   }
-  return rows.map((r) => ({
+  return [...byHref.values()].map((r) => ({
     name: r.name,
     roleId: (r.href.match(/\/Edit\/(\d+)/) || [])[1] || null,
     editUrl: new URL(r.href, ADMIN).href,
@@ -123,11 +137,11 @@ async function saveRole(page) {
   await save.click();
   const resp = await posted;
   if (resp.status() >= 400) throw new Error(`ALIS rejected the save (HTTP ${resp.status()}).`);
-  await page.waitForLoadState('load', { timeout: 45_000 }).catch(() => {});
-  await page.waitForLoadState('networkidle', { timeout: 45_000 }).catch(() => {});
-  // CONFIRMED LIVE: a good save redirects to the roles list; staying on /Edit/ means ALIS bounced the form back.
-  if (/\/Edit\/\d+/.test(page.url())) {
-    const err = await page.evaluate(() => (document.querySelector('.validation-summary-errors, .alert-danger, .field-validation-error')?.innerText || '').trim());
+  // CONFIRMED LIVE: a good save redirects to the roles list (a beat after the POST response). Wait for that;
+  // still sitting on /Edit/ after the wait means ALIS bounced the form back.
+  const left = await page.waitForURL((u) => !/\/Edit\/\d+/.test(u.pathname), { timeout: 30_000, waitUntil: 'load' }).then(() => true, () => false);
+  if (!left) {
+    const err = await page.evaluate(() => (document.querySelector('.validation-summary-errors, .alert-danger, .field-validation-error')?.innerText || '').trim()).catch(() => '');
     throw new Error(`ALIS kept the edit page open after saving${err ? `: ${err.slice(0, 200)}` : ''}`);
   }
 }
