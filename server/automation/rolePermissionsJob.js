@@ -128,7 +128,8 @@ async function runRolePermissionsJob(jobId, payload) {
       try {
         await rp.openRoleEdit(page, role);
         const before = new Set(await rp.checkedIds(page));
-        const touched = new Set();
+        const touched = new Set();   // targeted boxes whose state differs from before
+        const targetIds = new Map(); // every targeted box id -> desired state
         let problem = null;
 
         for (const { permission, action } of plan.get(role.name)) {
@@ -145,17 +146,29 @@ async function runRolePermissionsJob(jobId, payload) {
             problem = problem || `permission "${permission}" is ambiguous`;
             continue;
           }
-          const r = await rp.setPermissionState(page, found[0].id, want);
-          if (r === 'changed') touched.add(found[0].id);
-          perms.push({ permission, action, status: r === 'already' ? 'already-set' : (dryRun ? 'would-change' : 'changed'), detail: r === 'already' ? (want ? 'already ticked' : 'already unticked') : (want ? 'ticked' : 'unticked') });
+          const id = found[0].id;
+          targetIds.set(id, want);
+          // Judge by the role's state BEFORE any click: an earlier click can cascade (ALIS ticks prerequisites
+          // itself), which must not make a box that really needed changing look "already set".
+          const needed = before.has(id) !== want;
+          await rp.setPermissionState(page, id, want);
+          if (needed) touched.add(id);
+          perms.push({ permission, action, status: !needed ? 'already-set' : (dryRun ? 'would-change' : 'changed'), detail: !needed ? (want ? 'already ticked' : 'already unticked') : (want ? 'ticked' : 'unticked') });
         }
 
         // Anything else that flipped is the page's own doing (prerequisite cascade) — never save blind.
         const after = new Set(await rp.checkedIds(page));
-        const extra = [...new Set([...before, ...after])].filter((id) => before.has(id) !== after.has(id) && !touched.has(id));
+        // Only flips on boxes the user did NOT ask for are suspicious; a cascade onto a requested box is fine as long as it ends where requested.
+        const extra = [...new Set([...before, ...after])].filter((id) => before.has(id) !== after.has(id) && !targetIds.has(id));
+        const wrongEnd = [...targetIds].filter(([id, want]) => after.has(id) !== want);
         if (extra.length) {
           const names = await Promise.all(extra.slice(0, 8).map((id) => rp.nameOfId(page, id)));
           problem = `changing this also flipped other permissions (${names.join(', ')}${extra.length > 8 ? ', …' : ''}) — not saved, review manually`;
+        }
+
+        if (!problem && wrongEnd.length) {
+          const names = await Promise.all(wrongEnd.slice(0, 8).map(([id]) => rp.nameOfId(page, id)));
+          problem = `ALIS left these permissions in the wrong state after the clicks (${names.join(', ')}) — not saved, review manually`;
         }
 
         let outcome;
