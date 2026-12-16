@@ -168,7 +168,7 @@ function NotesEditor({ html, onChange }) {
   return (
     <div ref={ref} contentEditable suppressContentEditableWarning onInput={emit} onKeyDown={onKeyDown} onPaste={onPaste} onClick={onClick}
       data-placeholder="Notes / next step detail — select text and press Ctrl+K to make a link. Ctrl+click a link to open it."
-      className="w-full min-h-[5rem] border border-neutral-300 rounded px-2 py-1 text-sm focus:outline-none focus:border-primary-500 whitespace-pre-wrap break-words [&_a]:text-primary-600 [&_a]:underline empty:before:content-[attr(data-placeholder)] empty:before:text-neutral-400" />
+      className="w-full min-h-[5rem] border border-neutral-300 rounded px-2 py-1 text-sm focus:outline-none focus:border-primary-500 whitespace-pre-wrap break-words [&_a]:text-blue-600 [&_a]:underline [&_a]:cursor-pointer empty:before:content-[attr(data-placeholder)] empty:before:text-neutral-400" />
   );
 }
 
