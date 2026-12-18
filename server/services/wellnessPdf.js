@@ -6,9 +6,11 @@
  * this only ever loads a local HTML string, not alisonline.com.
  */
 const { newPage } = require('../automation/playwright/browser');
+const { BRAND_CSS, brandHeaderHtml } = require('./pdfBrand');
 const { WELLNESS_ROWS, resolveWellnessRow, NOT_TRACKED } = require('./wellnessRowDefinitions');
 const ALIS_CONTACT = require('./alisContactInfo');
 const { bandFor } = require('./wellnessHealthScoring');
+const { wellnessCommunityFocus } = require('./communityFocus');
 
 function escapeHtml(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -196,6 +198,38 @@ function buildCommunitiesSection(snapshot) {
 }
 
 /**
+ * "Communities to Discuss": the lowest-scoring communities, the specific
+ * KPI(s) pulling each down, and the conversation + ALIS capability that
+ * goes with it (see communityFocus.js). Skipped when every community is
+ * Healthy (80+).
+ */
+function buildFocusSection(snapshot) {
+  const focus = wellnessCommunityFocus(snapshot.communityHealth || [], { portfolioOccupancyPct: snapshot.rows?.occupancy?.pct ?? null });
+  if (!focus.length) return '';
+
+  const cards = focus.map((c) => `
+    <div class="focus-card">
+      <div class="focus-head"><strong>${escapeHtml(c.name)}</strong>
+        <span class="focus-score" style="background:${BAND_COLOR[c.band?.color] || '#737373'}">${c.score}</span>
+        <span class="focus-band">${escapeHtml(c.band?.label || '')}</span></div>
+      ${c.issues.map((i) => `
+        <div class="focus-issue">
+          <p class="focus-area">${escapeHtml(i.label)} <span class="focus-sub">${i.subScore}/100</span></p>
+          <p class="focus-detail">${escapeHtml(i.headline)}</p>
+          <p class="focus-prompt">Conversation: ${escapeHtml(i.prompt)}</p>
+          <p class="focus-fit">ALIS: ${escapeHtml(i.alisFit)}</p>
+        </div>`).join('')}
+    </div>`).join('\n');
+
+  return `
+    <section class="scorecard">
+      <h2>Communities to Discuss</h2>
+      <p style="font-size:9.5px; color:#6d6e71; margin:6px 0 8px;">Lowest-scoring communities this week, with the KPIs pulling each down. One week is a small sample, so use these as questions to ask, not conclusions.</p>
+      ${cards}
+    </section>`;
+}
+
+/**
  * Same region grouping as wellnessScorecardExport.js's groupByRegion — kept
  * as a separate copy rather than shared, matching how this whole
  * client-export/server-PDF pair already duplicates its row-building logic
@@ -364,7 +398,7 @@ function buildBirthdaysSection(snapshot) {
 }
 
 function buildHtml(snapshot, hideUntracked) {
-  const sections = [buildCommunitiesSection(snapshot), buildRegionalRollupSection(snapshot), buildOccupancySection(snapshot), buildBirthdaysSection(snapshot), buildTable('Portfolio', snapshot, null, hideUntracked)]
+  const sections = [buildCommunitiesSection(snapshot), buildFocusSection(snapshot), buildRegionalRollupSection(snapshot), buildOccupancySection(snapshot), buildBirthdaysSection(snapshot), buildTable('Portfolio', snapshot, null, hideUntracked)]
     .concat(snapshot.communities.map((c) => buildTable(c.name, snapshot, String(c.communityId), hideUntracked)))
     .join('\n');
 
@@ -401,12 +435,24 @@ function buildHtml(snapshot, hideUntracked) {
   .closing-columns { display: flex; gap: 40px; }
   .closing-columns > div { flex: 1; }
   .closing-columns h3 { color: #f06022; font-size: 12px; text-transform: uppercase; letter-spacing: 0.03em; margin: 0 0 14px; }
-  .closing-columns h4 { color: #56a5c9; font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.03em; margin: 14px 0 3px; }
+  .closing-columns h4 { color: #2f8fff; font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.03em; margin: 14px 0 3px; }
   .closing-columns p { font-size: 10px; margin: 0; line-height: 1.5; color: #333; }
-  .closing-columns a { color: #56a5c9; text-decoration: none; }
+  .closing-columns a { color: #2f8fff; text-decoration: none; }
+  .focus-card { border: 1px solid #e5e5e5; border-left: 3px solid #f06022; padding: 8px 10px; margin: 0 0 8px; page-break-inside: avoid; }
+  .focus-head { font-size: 11px; margin-bottom: 4px; }
+  .focus-score { display: inline-block; min-width: 22px; padding: 1px 6px; border-radius: 10px; color: #fff; font-weight: 700; font-size: 9.5px; text-align: center; margin-left: 6px; }
+  .focus-band { font-size: 9px; color: #6d6e71; margin-left: 4px; }
+  .focus-issue { margin: 6px 0 0; }
+  .focus-issue p { margin: 0; font-size: 9.5px; line-height: 1.45; }
+  .focus-area { font-weight: 700; }
+  .focus-sub { font-weight: 400; color: #6d6e71; }
+  .focus-prompt { color: #4a4a4c; font-style: italic; }
+  .focus-fit { color: #2f8fff; }
+  ${BRAND_CSS}
 </style>
 </head>
 <body>
+  ${brandHeaderHtml()}
   <h1>${escapeHtml(snapshot.companyName)} — Weekly Wellness Scorecard</h1>
   <p class="meta">Week ending ${escapeHtml(snapshot.weekEnding)} · benchmarked against ALIS 500 (${escapeHtml(snapshot.benchmarkQuarter)}) where published</p>
   ${sections}

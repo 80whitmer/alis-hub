@@ -8,6 +8,7 @@
  * internal tool, not a client-facing deliverable).
  */
 const { newPage } = require('../automation/playwright/browser');
+const { BRAND_CSS, brandHeaderHtml } = require('./pdfBrand');
 
 function escapeHtml(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -74,7 +75,7 @@ const SHARED_STYLE = `
   td.error { color: #e22405; font-weight: 600; }
   .badge { display: inline-block; min-width: 20px; padding: 2px 6px; border-radius: 10px; color: #fff; font-size: 10px; font-weight: 700; text-align: center; }
   .badge-none { background: #d4d4d4; color: #6d6e71; }
-  a { color: #56a5c9; text-decoration: none; }
+  a { color: #2f8fff; text-decoration: none; }
   .section { page-break-inside: avoid; margin-bottom: 18px; }
   .list { font-size: 9.5px; margin: 6px 0 0; padding: 0; list-style: none; }
   .list li { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; border-bottom: 1px solid #f2f2f2; }
@@ -90,9 +91,9 @@ function htmlShell(title, body) {
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Lexend+Exa:wght@400;600;700&display=swap" rel="stylesheet">
-<style>${SHARED_STYLE}</style>
+<style>${SHARED_STYLE}${BRAND_CSS}</style>
 </head>
-<body>${body}</body>
+<body>${brandHeaderHtml()}${body}</body>
 </html>`;
 }
 

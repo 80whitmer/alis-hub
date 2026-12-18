@@ -1,5 +1,6 @@
 const path = require('path');
 const pptxgen = require('pptxgenjs');
+const { qbrCommunityFocus } = require('./communityFocus');
 const ALIS_CONTACT = require('./alisContactInfo');
 
 /**
@@ -1245,6 +1246,43 @@ function addClosingSlide(pptx, { companyName }) {
   ], { x: 5.2, y: 3.53, w: 4.2, h: 0.5, fontFace: FONT_BODY, fontSize: 9.5, color: BRAND.white, valign: 'top' });
 }
 
+/**
+ * Lowest-ranked communities with the specific KPI(s) pulling each down, a
+ * question to open the conversation, and the ALIS capability that
+ * addresses it (see communityFocus.js). Two communities per slide so the
+ * conversation prompts stay readable. Only called when at least one
+ * community trips a threshold, see buildQbrDeck's gating.
+ */
+function addCommunitiesToDiscussSlides(pptx, focus) {
+  for (let i = 0; i < focus.length; i += 2) {
+    const slide = pptx.addSlide();
+    addSectionHeader(slide, i === 0 ? 'Communities to Discuss' : 'Communities to Discuss (cont.)');
+    if (i === 0) {
+      slide.addText('Where the numbers point to a conversation. Each item is a question to ask, not a conclusion.', {
+        x: 0.5, y: 1.0, w: 9, h: 0.3, fontFace: FONT_BODY, fontSize: 10, italic: true, color: BRAND.slate,
+      });
+    }
+    let y = 1.4;
+    for (const c of focus.slice(i, i + 2)) {
+      slide.addShape('rect', { x: 0.5, y, w: 0.08, h: 1.75, fill: { color: BRAND.amber } });
+      slide.addText(c.name, { x: 0.7, y, w: 8.6, h: 0.3, fontFace: FONT_HEAD, fontSize: 13, bold: true, color: BRAND.onyx });
+      let iy = y + 0.34;
+      for (const issue of c.issues) {
+        slide.addText([
+          { text: `${issue.label}: `, options: { bold: true, color: BRAND.onyx } },
+          { text: issue.headline, options: { color: BRAND.onyx } },
+        ], { x: 0.7, y: iy, w: 8.6, h: 0.22, fontFace: FONT_BODY, fontSize: 10.5 });
+        slide.addText([
+          { text: `Ask: ${issue.prompt}`, options: { italic: true, color: BRAND.slate, breakLine: true } },
+          { text: `ALIS: ${issue.alisFit}`, options: { bold: true, color: BRAND.glacier } },
+        ], { x: 0.7, y: iy + 0.22, w: 8.6, h: 0.5, fontFace: FONT_BODY, fontSize: 9, valign: 'top' });
+        iy += 0.74;
+      }
+      y += 1.95;
+    }
+  }
+}
+
 async function buildQbrDeck(snapshot, options = {}) {
   const { companyName, communities, periodStart, periodEnd, benchmarkQuarter, normalized, diffs, ticketSummary, dealSummary, flags, hubspotHealth, releaseRecommendations } = snapshot;
   // Defaults to true — an explicit `false` (from the dashboard's billing
@@ -1287,6 +1325,8 @@ async function buildQbrDeck(snapshot, options = {}) {
   const hasLevelsOfCareData = normalized.careLevelEvaluations?.hasEvaluationData && normalized.careLevelEvaluations.totalResidents > 0;
   const hasSentinelIncidents = Boolean(normalized.sentinelIncidents?.hasData && normalized.sentinelIncidents.total > 0);
   const hasFinancialData = includeBilling && Boolean(normalized.billedRevenue?.hasBillingData || normalized.recurringRevenue?.hasBillingData || normalized.outstandingInvoiceSummary?.hasBillingData);
+  const communityFocus = qbrCommunityFocus(normalized, { communities, includeBilling });
+  const hasCommunityFocus = communityFocus.length > 0;
   const hasHubspotHealth = includeHubspot && Boolean(hubspotHealth);
   const hasBirthdayData = Boolean(normalized.upcomingBirthdays?.residents?.length || normalized.upcomingBirthdays?.staff?.length);
   const hasWinsKudos = includeHubspot && Boolean(hubspotHealth?.wins_kudos?.length);
@@ -1360,6 +1400,7 @@ async function buildQbrDeck(snapshot, options = {}) {
     ['Levels of Care', hasLevelsOfCareData],
     ['Sentinel Incidents', hasSentinelIncidents],
     ['Financial', hasFinancialData],
+    ['Communities to Discuss', hasCommunityFocus],
     ['Upcoming Birthdays & Milestones', hasBirthdayData],
     ['Account Health (HubSpot)', hasHubspotHealth],
     ['Wins & Kudos', hasWinsKudos],
@@ -1399,6 +1440,7 @@ async function buildQbrDeck(snapshot, options = {}) {
   if (hasLevelsOfCareData) addLevelsOfCareSlide(pptx, normalized.careLevelEvaluations, includeBilling);
   if (hasSentinelIncidents) addSentinelIncidentsSlide(pptx, normalized.sentinelIncidents);
   if (hasFinancialData) addFinancialSlide(pptx, { billedRevenue: normalized.billedRevenue, recurringRevenue: normalized.recurringRevenue, outstandingInvoiceSummary: normalized.outstandingInvoiceSummary, dso: normalized.dso, ppd: normalized.ppd });
+  if (hasCommunityFocus) addCommunitiesToDiscussSlides(pptx, communityFocus);
   if (showSupportReview) addSupportReviewSlide(pptx, ticketSummary, hubspotHealth);
   if (showTopThreeEnhancements) addTopThreeEnhancementsSlide(pptx, ticketSummary);
   if (showHubspotDeals) addDealActivitySlide(pptx, dealSummary);

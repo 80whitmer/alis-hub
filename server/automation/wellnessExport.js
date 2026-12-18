@@ -675,6 +675,9 @@ async function runWellnessScorecardJob(jobId, payload) {
       hospitalTotal: rows.hospitalCurrent?.byCommunity?.[cid]?.total ?? 0,
       medExceptionsTotal: rows.medicationExceptions?.byCommunity?.[cid]?.total ?? 0,
       evaluationsOverdueTotal: rows.evaluationsOverdue?.byCommunity?.[cid]?.total ?? 0,
+      // For the "Communities to Discuss" section's documentation detail line.
+      openDocsTotal,
+      incidentTotal,
     };
   });
   const communityHealthRollup = computeRollup(communityHealth);

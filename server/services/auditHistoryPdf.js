@@ -5,6 +5,7 @@
  * needed since this only ever loads a local HTML string).
  */
 const { newPage } = require('../automation/playwright/browser');
+const { BRAND_CSS, brandHeaderHtml } = require('./pdfBrand');
 const ALIS_CONTACT = require('./alisContactInfo');
 
 function escapeHtml(s) {
@@ -74,12 +75,14 @@ function buildHtml(snapshot) {
   .closing-columns { display: flex; gap: 40px; }
   .closing-columns > div { flex: 1; }
   .closing-columns h3 { color: #f06022; font-size: 12px; text-transform: uppercase; letter-spacing: 0.03em; margin: 0 0 14px; }
-  .closing-columns h4 { color: #56a5c9; font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.03em; margin: 14px 0 3px; }
+  .closing-columns h4 { color: #2f8fff; font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.03em; margin: 14px 0 3px; }
   .closing-columns p { font-size: 10px; margin: 0; line-height: 1.5; color: #333; }
-  .closing-columns a { color: #56a5c9; text-decoration: none; }
+  .closing-columns a { color: #2f8fff; text-decoration: none; }
+  ${BRAND_CSS}
 </style>
 </head>
 <body>
+  ${brandHeaderHtml()}
   <h1>${escapeHtml(snapshot.companyName)} — ALIS Audit History</h1>
   <p class="meta">Host: ${escapeHtml(snapshot.companyHost)} · Generated ${new Date(snapshot.generatedAt).toLocaleString()}${filterParts.length ? ` · Filters: ${filterParts.map(escapeHtml).join(' · ')}` : ' · No filters applied'}</p>
   ${combinedSection}
